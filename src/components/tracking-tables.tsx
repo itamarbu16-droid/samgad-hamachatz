@@ -6,6 +6,8 @@ import { Modal } from "./workspace-primitives";
 import { Plus, MoreHorizontal, Pencil, FolderInput, Scissors, Copy, Trash2 } from "lucide-react";
 import TrackerAssistant from "./tracker-assistant";
 import FlexibleTrackerEditor from "./flexible-tracker";
+import SafetyWeekSummary from "./safety-week-summary";
+import {isSafetyWeek} from "@/lib/safety-week-summary";
 import { emptyFlexibleTracker, FLEXIBLE_TRACKER_KIND, parseFlexibleTracker, type FlexibleTracker } from "@/lib/flexible-tracker";
 import {
   INITIAL_TRACKING_ROWS, MAX_TRACKING_COLUMNS, MAX_TRACKING_ROWS, MAX_TRACKING_COLUMN_NAME,
@@ -355,6 +357,8 @@ export default function TrackingTables({userId,role,back,addFile,openFile,refres
           <select aria-label={`סימון, ${c.name}, שורה ${index+1}`} style={{minWidth:48,width:48,height:36,border:0,borderInlineStart:"1px solid #64748b",borderRadius:0,background:"transparent",color:"inherit",padding:2}} disabled={!editable||busy} value={status} onChange={e=>change({...sheet,rows:sheet.rows.map((r,i)=>i===index?{...r,[`${c.id}:status`]:e.target.value}:r)})}><option value="">—</option><option value="v">✓</option><option value="x">✗</option></select></div></td>;
       })}</tr>)}</tbody></table></div>
       {editable&&<div className="tracking-structure-footer"><button type="button" className="button secondary" disabled={busy||sheet.rows.length>=MAX_TRACKING_ROWS} onClick={addRow}><Plus aria-hidden="true" size={17}/> הוספת שורה בסוף הטבלה</button></div>}
+      {selected&&currentFolder?.parent==="trackers"&&isSafetyWeek(currentFolder.name,selected.title)&&
+        <SafetyWeekSummary id={selected.id} revision={`${selected.version}:${editorVisits}:${refreshKey}`}/>}
       {editable&&(sheet.rows.length>=MAX_TRACKING_ROWS||sheet.columns.length>=MAX_TRACKING_COLUMNS)&&<p className="muted">עד {MAX_TRACKING_ROWS} שורות ו־{MAX_TRACKING_COLUMNS} עמודות במעקב. אפשר לפתוח מעקב נוסף.</p>}
       </>}
       <div className="document-toolbar">{selected&&editable&&<button className="button secondary" disabled={busy} onClick={()=>askCopy(selected)}>שכפול לשבוע נוסף</button>}{editable&&<button className="button primary" disabled={busy||!dirty||title.trim().length<2} onClick={()=>void save()}>{busy?"שומר…":assistantDraft?"יצירת המעקב":"שמירת המעקב"}</button>}</div>

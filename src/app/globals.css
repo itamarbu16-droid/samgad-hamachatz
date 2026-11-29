@@ -2514,3 +2514,14 @@ input[type=checkbox], input[type=radio] { accent-color: var(--teal); }
   }
   .offline-status button { min-height: 40px; }
 }
+
+.safety-week-summary { padding:14px; margin-block:10px 14px; border:1px solid var(--line, #64748b); border-radius:14px; }
+.safety-week-summary h3 { font-size:1rem; margin:0 0 8px; }
+.safety-week-summary p { margin:0 0 8px; }
+.safety-week-summary small { display:block; margin-block-start:6px; }
+.safety-week-groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 155px),1fr)); gap:8px; }
+.safety-week-groups > div { padding:8px 10px; border-inline-start:3px solid #d49245; overflow-wrap:anywhere; }
+.safety-week-groups h4 { margin:0 0 4px; }
+.safety-week-groups ul { padding-inline-start:18px; margin:0; }
+.safety-week-summary > section { margin-block:12px; }
+.safety-week-summary > section > h4 { margin-block:0 6px; }
