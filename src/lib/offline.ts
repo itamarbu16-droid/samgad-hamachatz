@@ -2,7 +2,7 @@ import {DOCUMENT_REQUEST_TIMEOUT_MS} from './document-uploads';
 // Durable, account-scoped outbox. Authentication tokens never enter browser storage.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>; // API snapshots contain heterogeneous entity records.
-export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string };
+export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string; conflict?: true };
 type State = { user: Row; snapshots: Record<string, Row>; queue: Pending[] };
 const DB = 'samgad-offline-v1';
 const ACTIVE = 'samgad-offline-account';
@@ -85,15 +85,76 @@ export function project(snapshot: Row, queue: Pending[], user: Row): Row {
   }
   return data;
 }
-export async function offlineStatus() { const state = await read(); return state?.queue || []; }
+type WriteTarget =
+  | { kind: 'task' | 'item'; id: string }
+  | { kind: 'occurrence'; id: string; itemId?: string };
+
+function writeTarget(state: State, op: Pending): WriteTarget {
+  const id = op.method === 'POST' ? `local-${op.id}` : op.url.split('/').pop()!;
+  if (op.url.startsWith('/api/tasks')) return { kind: 'task', id };
+  if (op.url.startsWith('/api/rhythm/items')) return { kind: 'item', id };
+  // Old queues already have this mapping in their account-scoped snapshots.
+  const itemId = id.startsWith('local-') ? id : Object.values(state.snapshots)
+    .map(snapshot => snapshot.occurrences?.find((row: Row) => row.id === id)?.itemId)
+    .find((value): value is string => typeof value === 'string');
+  return { kind: 'occurrence', id, itemId };
+}
+function intersects(a: WriteTarget, b: WriteTarget): boolean {
+  if (a.kind === b.kind) return a.id === b.id;
+  if (a.kind === 'task' || b.kind === 'task') return false;
+  const item = a.kind === 'item' ? a : b;
+  const occurrence = a.kind === 'occurrence' ? a : b;
+  // An item edit can change all its occurrences. Hold conservatively if the
+  // cached parent is unknown, but unrelated occurrences are independently versioned.
+  return occurrence.kind === 'occurrence' && (!occurrence.itemId || occurrence.itemId === item.id);
+}
+function blockedChanges(state: State) {
+  const held: WriteTarget[] = [];
+  const ids = new Set<string>();
+  for (const op of state.queue) {
+    const target = writeTarget(state, op);
+    if (op.conflict || held.some(other => intersects(other, target))) {
+      held.push(target); ids.add(op.id);
+    }
+  }
+  return ids;
+}
+export async function offlineStatus() {
+  const state = await read();
+  if (!state) return [];
+  const blocked = blockedChanges(state);
+  return state.queue.map(op => ({ ...op, blocked: blocked.has(op.id) }));
+}
 export async function clearOffline() {
   await locked(async () => {
     const state = await read(); if (state?.queue.length) throw Error('יש שינויים שממתינים לסנכרון. יש לסנכרן לפני יציאה');
     const db = await database(); await new Promise<void>((resolve, reject) => { const tx = db.transaction('accounts', 'readwrite'); if (state) tx.objectStore('accounts').delete(state.user.id); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); }); db.close(); localStorage.removeItem(ACTIVE);
   });
 }
-export async function discardPending() {
-  await locked(async () => { const state = await read(); if (state) { state.queue = []; await write(state); } });
+export async function discardBlocked(ids: string[]) {
+  const selected = new Set(ids);
+  const removed = await locked(async () => {
+    const state = await read(); if (!state) return 0;
+    const blocked = blockedChanges(state);
+    // Never remove a conflict while leaving a newly queued dependent write runnable.
+    if ([...blocked].some(id => !selected.has(id))) return 0;
+    const count = state.queue.length;
+    state.queue = state.queue.filter(op => !selected.has(op.id) || !blocked.has(op.id));
+    if (state.queue.length !== count) await write(state);
+    return count - state.queue.length;
+  });
+  if (removed) window.dispatchEvent(new Event('samgad:saved'));
+  return removed;
+}
+export async function discardPending(ids: string[]) {
+  // Discard only entries actually shown before confirmation, not later edits.
+  const selected = new Set(ids);
+  await locked(async () => {
+    const state = await read(); if (!state) return;
+    if (state.queue.some(op => !selected.has(op.id))) return;
+    state.queue = [];
+    await write(state);
+  });
   window.dispatchEvent(new Event('samgad:saved'));
 }
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -154,33 +215,50 @@ export async function syncPending() {
     if (!identity.ok) { state.queue[0].error = identity.status === 401 ? 'יש להתחבר מחדש כדי לסנכרן; השינויים שמורים במכשיר' : 'לא ניתן לאמת הרשאות. השינויים נשמרו'; await write(state); return; }
     const workspace = await identity.json();
     if (workspace.user.id !== state.user.id) { state.queue[0].error = 'השינויים שייכים לחשבון אחר. יש לחזור לחשבון המקורי'; await write(state); return; }
-    while (state.queue.length) {
-      const op = state.queue[0]; let response: Response;
-      try { response = await network(op.url, { method: op.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op.body) }); }
-      catch { return; }
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        op.error = response.status === 409 ? 'המשימה השתנתה במכשיר אחר. השינוי המקומי נשמר לבירור ולא דורס את השינוי בשרת' : body.error || 'הסנכרון לא הושלם. השינוי שמור במכשיר';
-        await write(state); return;
+    const held: WriteTarget[] = [];
+    let changed = false;
+    for (const op of [...state.queue]) {
+      const target = writeTarget(state, op);
+      if (op.conflict || held.some(other => intersects(other, target))) {
+        held.push(target); continue;
       }
-      const result = await response.json();
+      let response: Response;
+      try { response = await network(op.url, { method: op.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op.body) }); }
+      catch { break; } // An uncertain delivery never permits overtaking.
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (response.status === 409 && typeof result?.error === 'string') {
+          op.conflict = true;
+          op.error = 'המשימה השתנתה או שהעדכון כבר לא מתאים למצב בשרת. השינוי נשאר במכשיר';
+          held.push(target); await write(state); continue;
+        }
+        op.error = typeof result?.error === 'string' ? result.error : 'הסנכרון לא הושלם. השינוי שמור במכשיר';
+        await write(state); break;
+      }
+      if (!result || typeof result !== 'object' || Array.isArray(result)) break;
       const temporaryId = `local-${op.id}`;
       let realId: string | undefined, occurrenceId: string | undefined;
       if (op.method === 'POST') {
         realId = result.item?.id || result.task?.id;
-        if (!realId) { op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); return; }
+        if (typeof realId !== 'string' || !realId) { op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break; }
         if (op.url === '/api/rhythm/items') {
           try {
             const month = String(op.body.startDate || new Date().toISOString()).slice(0,7);
             const refreshed = await network(`/api/rhythm?month=${month}`, { cache: 'no-store' });
-            if (!refreshed.ok) return;
+            if (!refreshed.ok) break;
             const rhythm = await refreshed.json();
             occurrenceId = rhythm.occurrences.find((row: Row) => row.itemId === realId)?.id;
-            if (!occurrenceId && state.queue.some(q => q.url === `/api/rhythm/occurrences/${temporaryId}`)) return;
-          } catch { return; } // Keep the idempotent create until dependent local IDs can be resolved.
+            if (!occurrenceId && state.queue.some(q => q.url === `/api/rhythm/occurrences/${temporaryId}`)) break;
+          } catch { break; } // Keep the idempotent create until dependent local IDs can be resolved.
         }
-        for (const pending of state.queue.slice(1)) {
+        for (const pending of state.queue) {
           if (pending.url.endsWith(`/${temporaryId}`)) pending.url = pending.url.slice(0,-temporaryId.length) + (pending.url.includes('/occurrences/') ? occurrenceId : realId);
+        }
+      }
+      if (op.method === 'PATCH') {
+        const ack = target.kind === 'task' ? result.task : target.kind === 'item' ? result.item : result.occurrence;
+        if (ack?.id !== target.id || !Number.isInteger(ack?.version)) {
+          op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break;
         }
       }
       // Reflect confirmed updates locally before removing their durable outbox entry.
@@ -193,8 +271,9 @@ export async function syncPending() {
         }
         state.snapshots[key] = snapshot;
       }
-      state.queue.shift(); await write(state);
+      state.queue = state.queue.filter(q => q.id !== op.id); await write(state); changed = true;
     }
+    if (!changed) return;
     // Replace optimistic IDs and versions with server-authoritative snapshots.
     await Promise.allSettled(Object.keys(state.snapshots).map(async key => {
       const r = await network(key, { cache: 'no-store' }); if (r.ok) state.snapshots[key] = await r.json();

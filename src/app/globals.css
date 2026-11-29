@@ -2504,3 +2504,13 @@ input[type=checkbox], input[type=radio] { accent-color: var(--teal); }
   60% { rotate:.6deg; }
  }
 }
+/* Keep the outbox compact until the user opens details. */
+.offline-status.offline-pending { overflow-wrap: anywhere; }
+.offline-status button:disabled { opacity: .55; cursor: default; }
+@media (max-width:760px) {
+  .offline-status.offline-pending {
+    left: auto; right: 12px; max-width: calc(100vw - 24px);
+    max-height: 45vh; bottom: calc(86px + env(safe-area-inset-bottom));
+  }
+  .offline-status button { min-height: 40px; }
+}
