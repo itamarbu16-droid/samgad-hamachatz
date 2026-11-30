@@ -30,3 +30,24 @@ it('asks before removing only the blocked edits and dismisses the banner on an e
     await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();
   }
 });
+
+it('shows local cleanup progress and explains when a queue change prevents safe deletion',async()=>{
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ const original={id:'one',blocked:true,conflict:true as const,title:'סינתטי',url:'/api/tasks/test',method:'PATCH',body:{version:1}};
+ const later={...original,id:'new',title:'שינוי מאוחר'};
+ let finish!: (value:number)=>void;
+ vi.mocked(discardBlocked).mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ vi.mocked(offlineStatus).mockResolvedValue([original]);
+ vi.mocked(syncPending).mockResolvedValue(undefined);
+ vi.stubGlobal('confirm',vi.fn().mockReturnValue(true));
+ try{
+  await act(async()=>root.render(h(OfflineStatus)));
+  const button=Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='נקה שינויים תקועים')!;
+  await act(async()=>button.click());
+  expect(button.textContent).toBe('מנקה במכשיר…');expect(button.disabled).toBe(true);
+  vi.mocked(offlineStatus).mockResolvedValue([original,later]);
+  await act(async()=>finish(0));
+  expect(button.disabled).toBe(false);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('שום שינוי לא נמחק');
+ }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
+});

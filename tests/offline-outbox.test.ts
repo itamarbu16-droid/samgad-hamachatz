@@ -133,3 +133,86 @@ it('never overtakes an unknown acknowledgement and retries with the same request
   await syncPending();expect(attempts.map(op=>op.id)).toEqual(['a','a','b']);expect(attempts[0].key).toBe(attempts[1].key);
   expect(commits.size).toBe(2);expect(await offlineStatus()).toEqual([]);
 });
+
+it('lets a new task update sync while retaining seven held edits, without replaying stale data in the task list',async()=>{
+ const server={...workspace,tasks:[{id:'old',version:9,status:'open'},{id:'new',version:1,status:'open'}]};
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json(server)));
+ await apiFetch('/api/workspace');
+ online=false;
+ const change=(id:string,version:number)=>apiFetch('/api/tasks/'+id,{method:'PATCH',body:JSON.stringify({version,status:'completed'})});
+ for(let v=1;v<=7;v++)await change('old',v);
+ online=true;
+ const calls=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='PATCH'){
+   if(url.endsWith('/old'))return Response.json({error:'stale'},{status:409});
+   server.tasks[1]={id:'new',version:2,status:'completed'};
+   return Response.json({task:server.tasks[1]});
+  }
+  return Response.json(server);
+ });
+ vi.stubGlobal('fetch',calls);
+ await syncPending();
+ const seven=await offlineStatus();
+ expect(seven).toHaveLength(7);expect(seven.every(q=>q.blocked)).toBe(true);
+ calls.mockClear();
+ await syncPending();
+ expect(calls).not.toHaveBeenCalled(); // No pointless identity request holding the local cleanup.
+ const fresh=await (await apiFetch('/api/workspace')).json();
+ expect(fresh.tasks[0]).toMatchObject({version:9,status:'open'});
+ expect((await change('old',9)).status).toBe(409);
+ await change('new',1);await syncPending();
+ expect(calls.mock.calls.filter(([,i])=>i?.method==='PATCH').map(([u])=>u)).toEqual(['/api/tasks/new']);
+ expect((await offlineStatus()).map(q=>q.id)).toEqual(seven.map(q=>q.id));
+});
+
+it.each([404,422])('preserves a rejected operation (%s) but keeps unrelated updates moving',async(status)=>{
+ await apiFetch('/api/workspace');online=false;
+ for(const id of ['retired','separate'])await apiFetch('/api/tasks/'+id,{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})});
+ online=true;
+ const writes:string[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method!=='PATCH')return Response.json(workspace);
+  writes.push(url);
+  if(url.endsWith('/retired'))return Response.json({error:'not available'},{status});
+  return Response.json({task:{id:'separate',version:2}});
+ }));
+ await syncPending();
+ expect(writes).toEqual(['/api/tasks/retired','/api/tasks/separate']);
+ expect(await offlineStatus()).toEqual([expect.objectContaining({blocked:true,rejected:true,error:'not available'})]);
+});
+
+it('does not hold the outbox lock while a separate document request is in flight',async()=>{
+ await apiFetch('/api/workspace');
+ let complete!: (response:Response)=>void;
+ let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url==='/api/documents/document')return new Promise<Response>(r=>{complete=r;entered();});
+  if(url==='/api/tasks/available')return Response.json({task:{id:'available',version:2}});
+  return Response.json(workspace);
+ }));
+ const documents=apiFetch('/api/documents/document');await started;
+ try{
+   const updated = await Promise.race([
+    apiFetch('/api/tasks/available',{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})}),
+    new Promise<null>(r=>setTimeout(()=>r(null),250)),
+   ]);
+   expect(updated?.ok).toBe(true);expect(await offlineStatus()).toHaveLength(0);
+ }finally{ complete(Response.json({entry:{id:'document'}}));await documents; }
+});
+
+it('keeps an online update without a real acknowledgment and retries with the original request id',async()=>{
+ await apiFetch('/api/workspace');
+ const bodies:{clientRequestId:string}[]=[];
+ let acknowledge=false;
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method!=='PATCH')return Response.json(workspace);
+  bodies.push(JSON.parse(String(init.body)));
+  return Response.json(acknowledge?{task:{id:'target',version:2}}:{ok:true});
+ }));
+ const result=await apiFetch('/api/tasks/target',{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})});
+ expect(result.headers.get('X-Samgad-Queued')).toBe('1');
+ await syncPending();expect(await offlineStatus()).toHaveLength(1);
+ acknowledge=true;
+ await syncPending();expect(await offlineStatus()).toHaveLength(0);
+ expect(new Set(bodies.map(b=>b.clientRequestId)).size).toBe(1);
+});

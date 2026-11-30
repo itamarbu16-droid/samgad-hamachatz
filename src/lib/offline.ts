@@ -2,7 +2,7 @@ import {DOCUMENT_REQUEST_TIMEOUT_MS} from './document-uploads';
 // Durable, account-scoped outbox. Authentication tokens never enter browser storage.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>; // API snapshots contain heterogeneous entity records.
-export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string; conflict?: true };
+export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string; conflict?: true; rejected?: true };
 type State = { user: Row; snapshots: Record<string, Row>; queue: Pending[] };
 const DB = 'samgad-offline-v1';
 const ACTIVE = 'samgad-offline-account';
@@ -36,6 +36,7 @@ async function write(state: State) {
   window.dispatchEvent(new Event('samgad:offline'));
 }
 const json = (body: unknown, status = 200, queued = false) => Response.json(body, { status, headers: queued ? { 'X-Samgad-Queued': '1' } : {} });
+const cachesSnapshot = (url: string) => url === '/api/workspace' || url.startsWith('/api/rhythm?') || url === '/api/documents';
 const queueable = (url: string, method: string) => method === 'POST' && ['/api/tasks', '/api/rhythm/items'].includes(url) || method === 'PATCH' && /^\/api\/(tasks|rhythm\/(items|occurrences))\/[^/]+$/.test(url);
 export function requestTimeoutMs(url:string,method='GET') {
  return ['POST','PATCH'].includes(method)&&/^\/api\/documents(?:\/[^/?]+)?$/.test(url)?DOCUMENT_REQUEST_TIMEOUT_MS:12000;
@@ -99,6 +100,12 @@ function writeTarget(state: State, op: Pending): WriteTarget {
     .find((value): value is string => typeof value === 'string');
   return { kind: 'occurrence', id, itemId };
 }
+function acknowledges(result: Row | null, op: Pending, target: WriteTarget): boolean {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return false;
+  const row = target.kind === 'task' ? result.task : target.kind === 'item' ? result.item : result.occurrence;
+  return op.method === 'POST' ? typeof row?.id === 'string' && Boolean(row.id)
+    : row?.id === target.id && Number.isInteger(row.version);
+}
 function intersects(a: WriteTarget, b: WriteTarget): boolean {
   if (a.kind === b.kind) return a.id === b.id;
   if (a.kind === 'task' || b.kind === 'task') return false;
@@ -113,11 +120,15 @@ function blockedChanges(state: State) {
   const ids = new Set<string>();
   for (const op of state.queue) {
     const target = writeTarget(state, op);
-    if (op.conflict || held.some(other => intersects(other, target))) {
+    if (op.conflict || op.rejected || held.some(other => intersects(other, target))) {
       held.push(target); ids.add(op.id);
     }
   }
   return ids;
+}
+function visibleQueue(state: State) {
+  const blocked = blockedChanges(state);
+  return state.queue.filter(op => !blocked.has(op.id));
 }
 export async function offlineStatus() {
   const state = await read();
@@ -158,13 +169,24 @@ export async function discardPending(ids: string[]) {
   window.dispatchEvent(new Event('samgad:saved'));
 }
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const method = init?.method || 'GET';
+  // Network calls that never read or write the outbox must not hold its
+  // lock, particularly slow document requests on a mobile connection.
+  if (!queueable(url, method) && !(method === 'GET' && cachesSnapshot(url))) {
+    if (!navigator.onLine) return method === 'GET'
+      ? json({ error: 'לפעולה הזאת דרוש חיבור לאינטרנט' }, 503)
+      : json({ error: 'לפעולה הזאת דרוש אינטרנט. משימות ונקודות לעיסוק זמינות גם אופליין' }, 503);
+    if (method !== 'GET') return network(url, init);
+    try { return await network(url, init); }
+    catch { return json({ error: 'לא ניתן לטעון כרגע. בדקו את החיבור ונסו שוב' }, 503); }
+  }
   return locked(async () => {
-    let state = await read(); const method = init?.method || 'GET';
+    let state = await read();
     if (method === 'GET') {
       let response: Response;
       try { if (!navigator.onLine) throw Error("offline"); response = await network(url, init); }
       catch {
-        if (state?.snapshots[url]) return json(project(state.snapshots[url], state.queue, state.user));
+        if (state?.snapshots[url]) return json(project(state.snapshots[url], visibleQueue(state), state.user));
         return json({ error: 'המידע הזה טרם נשמר במכשיר. יש לפתוח אותו פעם אחת עם אינטרנט' }, 503);
       }
       if (response.ok) {
@@ -174,28 +196,29 @@ export async function apiFetch(url: string, init?: RequestInit): Promise<Respons
           state.user=body.user;
           localStorage.setItem(ACTIVE, body.user.id);
         }
-        if (state && (url === '/api/workspace' || url.startsWith('/api/rhythm?') || url === '/api/documents')) { state.snapshots[url] = body; await write(state); return json(project(body, state.queue, state.user)); }
+        if (state) { state.snapshots[url] = body; await write(state); return json(project(body, visibleQueue(state), state.user)); }
       }
       // A real auth rejection must never be masked by cached account data.
       return response;
-    }
-    if (!queueable(url, method)) {
-      if (!navigator.onLine) return json({ error: 'לפעולה הזאת דרוש אינטרנט. משימות ונקודות לעיסוק זמינות גם אופליין' }, 503);
-      return network(url, init);
     }
     if (!state) return json({ error: 'יש לפתוח את מרחב העבודה עם אינטרנט לפני עבודה אופליין' }, 503);
     if (url.includes('/local-') && !state.queue.some(q => `local-${q.id}` === url.split('/').pop() && q.method === 'POST')) return json({ error: 'יש להתחבר לאינטרנט כדי לרענן את המשימה שסונכרנה' }, 409);
     const body = JSON.parse(String(init?.body || '{}'));
     body.clientRequestId ||= crypto.randomUUID();
     const op: Pending = { id: crypto.randomUUID(), url, method, body, title: body.title || 'עדכון ביצוע / משימה' };
+    const blocked = blockedChanges(state);
+    if (navigator.onLine && blocked.size > 0 && state.queue.some(entry => blocked.has(entry.id) && intersects(writeTarget(state,entry),writeTarget(state,op))))
+      return json({ error: 'יש שינוי שלא סונכרן באותה משימה. פתחו את פרטי הסנכרון לפני שינוי נוסף במשימה הזאת' },409);
     // Persist before attempting any network request; a closed tab cannot lose this edit.
     const hadPending = state.queue.length > 0;
     state.queue.push(op); await write(state);
     if (navigator.onLine && !hadPending) {
       try {
         const response = await network(url, { ...init, body: JSON.stringify(body) });
-        if (response.ok || response.status < 500) {
-          await response.clone().json(); // Acknowledgement includes the body, not just delivered headers.
+        const result = await response.clone().json().catch(() => null);
+        const definitive = response.status >= 400 && response.status < 500 &&
+          ![401, 408, 425, 429].includes(response.status) && typeof result?.error === 'string';
+        if ((response.ok && acknowledges(result,op,writeTarget(state,op))) || definitive) {
           state.queue = state.queue.filter(q => q.id !== op.id); await write(state);
           return response;
         }
@@ -209,22 +232,29 @@ export async function syncPending() {
   if (!navigator.onLine) return;
   await locked(async () => {
     const state = await read(); if (!state?.queue.length) return;
+    const first = visibleQueue(state)[0];
+    if (!first) return;
     // Check account identity before replay, even if cookies changed in another tab.
     let identity: Response;
-    try { identity = await network('/api/workspace', { cache: 'no-store' }); } catch { return; }
-    if (!identity.ok) { state.queue[0].error = identity.status === 401 ? 'יש להתחבר מחדש כדי לסנכרן; השינויים שמורים במכשיר' : 'לא ניתן לאמת הרשאות. השינויים נשמרו'; await write(state); return; }
-    const workspace = await identity.json();
-    if (workspace.user.id !== state.user.id) { state.queue[0].error = 'השינויים שייכים לחשבון אחר. יש לחזור לחשבון המקורי'; await write(state); return; }
+    try { identity = await network('/api/workspace', { cache: 'no-store' }); }
+    catch { first.error = 'לא ניתן להגיע לשרת כרגע. השינויים שמורים במכשיר'; await write(state); return; }
+    if (!identity.ok) { first.error = identity.status === 401 ? 'יש להתחבר מחדש כדי לסנכרן; השינויים שמורים במכשיר' : 'לא ניתן לאמת הרשאות. השינויים נשמרו'; await write(state); return; }
+    const workspace = await identity.json().catch(() => null);
+    if (typeof workspace?.user?.id !== 'string') { first.error = 'לא ניתן לאמת את החיבור כרגע. השינויים שמורים במכשיר'; await write(state); return; }
+    if (workspace.user.id !== state.user.id) { first.error = 'השינויים שייכים לחשבון אחר. יש לחזור לחשבון המקורי'; await write(state); return; }
     const held: WriteTarget[] = [];
     let changed = false;
     for (const op of [...state.queue]) {
       const target = writeTarget(state, op);
-      if (op.conflict || held.some(other => intersects(other, target))) {
+      if (op.conflict || op.rejected || held.some(other => intersects(other, target))) {
         held.push(target); continue;
       }
       let response: Response;
       try { response = await network(op.url, { method: op.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op.body) }); }
-      catch { break; } // An uncertain delivery never permits overtaking.
+      catch {
+        op.error = 'לא התקבל אישור מהשרת. השינוי שמור במכשיר ויישלח שוב';
+        await write(state); break; // Uncertain delivery never permits overtaking.
+      }
       const result = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 409 && typeof result?.error === 'string') {
@@ -233,14 +263,21 @@ export async function syncPending() {
           held.push(target); await write(state); continue;
         }
         op.error = typeof result?.error === 'string' ? result.error : 'הסנכרון לא הושלם. השינוי שמור במכשיר';
+        if ([400, 404, 410, 422].includes(response.status) && typeof result?.error === 'string') {
+          // A definitive rejection of this operation should not block a
+          // separate task. Keep the original payload available to the user.
+          op.rejected = true;
+          held.push(target); await write(state); continue;
+        }
         await write(state); break;
       }
-      if (!result || typeof result !== 'object' || Array.isArray(result)) break;
+      if (!acknowledges(result,op,target)) {
+        op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break;
+      }
       const temporaryId = `local-${op.id}`;
       let realId: string | undefined, occurrenceId: string | undefined;
       if (op.method === 'POST') {
         realId = result.item?.id || result.task?.id;
-        if (typeof realId !== 'string' || !realId) { op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break; }
         if (op.url === '/api/rhythm/items') {
           try {
             const month = String(op.body.startDate || new Date().toISOString()).slice(0,7);
@@ -253,12 +290,6 @@ export async function syncPending() {
         }
         for (const pending of state.queue) {
           if (pending.url.endsWith(`/${temporaryId}`)) pending.url = pending.url.slice(0,-temporaryId.length) + (pending.url.includes('/occurrences/') ? occurrenceId : realId);
-        }
-      }
-      if (op.method === 'PATCH') {
-        const ack = target.kind === 'task' ? result.task : target.kind === 'item' ? result.item : result.occurrence;
-        if (ack?.id !== target.id || !Number.isInteger(ack?.version)) {
-          op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break;
         }
       }
       // Reflect confirmed updates locally before removing their durable outbox entry.
