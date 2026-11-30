@@ -189,8 +189,14 @@ export async function apiFetch(url: string, init?: RequestInit): Promise<Respons
         if (state?.snapshots[url]) return json(project(state.snapshots[url], visibleQueue(state), state.user));
         return json({ error: 'המידע הזה טרם נשמר במכשיר. יש לפתוח אותו פעם אחת עם אינטרנט' }, 503);
       }
+      if (response.status >= 500 && state?.snapshots[url])
+        return json(project(state.snapshots[url], visibleQueue(state), state.user));
       if (response.ok) {
-        const body = await response.clone().json();
+        const body = await response.clone().json().catch(() => null);
+        if (!body || (url === '/api/workspace' && typeof body.user?.id !== 'string'))
+          return state?.snapshots[url] && !response.redirected
+            ? json(project(state.snapshots[url], visibleQueue(state), state.user))
+            : json({ error: 'לא התקבל מידע תקין מהשרת. נסו שוב כשהחיבור יציב' }, 503);
         if (url === '/api/workspace') {
           if (!state || state.user.id !== body.user.id) state = await read(body.user.id) || { user: body.user, snapshots: {}, queue: [] };
           state.user=body.user;
@@ -278,15 +284,20 @@ export async function syncPending() {
       let realId: string | undefined, occurrenceId: string | undefined;
       if (op.method === 'POST') {
         realId = result.item?.id || result.task?.id;
-        if (op.url === '/api/rhythm/items') {
+        if (op.url === '/api/rhythm/items' && state.queue.some(q => q.url === `/api/rhythm/occurrences/${temporaryId}`)) {
           try {
             const month = String(op.body.startDate || new Date().toISOString()).slice(0,7);
             const refreshed = await network(`/api/rhythm?month=${month}`, { cache: 'no-store' });
-            if (!refreshed.ok) break;
+            if (!refreshed.ok) throw Error('occurrence lookup');
             const rhythm = await refreshed.json();
             occurrenceId = rhythm.occurrences.find((row: Row) => row.itemId === realId)?.id;
-            if (!occurrenceId && state.queue.some(q => q.url === `/api/rhythm/occurrences/${temporaryId}`)) break;
-          } catch { break; } // Keep the idempotent create until dependent local IDs can be resolved.
+            if (!occurrenceId) throw Error('missing occurrence');
+          } catch {
+            // The create was acknowledged. Hold its dependents for a later
+            // lookup, but don't stop unrelated queued changes.
+            op.error = 'המשימה נשמרה בשרת, אך סימון הביצוע ממתין להתאמה';
+            held.push(target); await write(state); continue;
+          }
         }
         for (const pending of state.queue) {
           if (pending.url.endsWith(`/${temporaryId}`)) pending.url = pending.url.slice(0,-temporaryId.length) + (pending.url.includes('/occurrences/') ? occurrenceId : realId);

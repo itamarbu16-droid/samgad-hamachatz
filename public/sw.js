@@ -1,36 +1,84 @@
 /* global self, caches, fetch, URL, Response */
 /* Only the public app shell and immutable assets enter Cache Storage.
  * Private API data and the outbox live in the account-scoped IndexedDB store. */
+// Keep previous working assets across deployments. A cached HTML page is
+// promoted only after every script and stylesheet it references is available.
 const SHELL = 'samgad-shell-v4';
+const pages = new Set(['/', '/login', '/deputies', '/deputies/login']);
+const publicFiles = new Set(['/icon.svg', '/manifest.webmanifest', '/deputies/manifest.webmanifest', '/brand/605-art.jpg', '/brand/605-icon-180.png', '/brand/605-icon-192.png', '/brand/605-icon-512.png']);
+const staticPath = path => path.startsWith('/_next/static/');
+const staging = new Map();
+
+function fetchSoon(input, options, timeout = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  return fetch(input, {...options, signal: controller.signal}).finally(() => clearTimeout(timer));
+}
+async function storeAsset(cache, url) {
+  if (await cache.match(url)) return;
+  const response = await fetchSoon(url, { cache: 'reload', credentials: 'omit', redirect: 'error' });
+  if (!response.ok) throw Error('asset unavailable');
+  const type = response.headers.get('content-type') || '';
+  if (type.includes('text/html')) throw Error('unexpected HTML');
+  await cache.put(url, response);
+}
+function publishShell(path, response) {
+  if (staging.has(path)) return staging.get(path);
+  const work = (async () => {
+    const candidate = response || await fetchSoon(path, { cache: 'reload', credentials: 'omit', redirect: 'error' });
+    if (!candidate.ok || candidate.redirected || !candidate.headers.get('content-type')?.includes('text/html')) return false;
+    const html = await candidate.clone().text();
+    const assets = [...new Set( Array.from(html.matchAll(/(?:src|href)="(\/_next\/static\/[^"<>]+)"/g), match => match[1].replaceAll('&amp;', '&')) )];
+    // Authentication walls, server error pages and non-app HTML cannot replace the shell.
+    if (!assets.some(asset => asset.includes('.js'))) return false;
+    const cache = await caches.open(SHELL);
+    await Promise.all(assets.map(asset => storeAsset(cache, asset)));
+    await cache.put(path, candidate);
+    return true;
+  })().catch(() => false).finally(() => staging.delete(path));
+  staging.set(path, work);
+  return work;
+}
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(['/', '/login', '/deputies', '/deputies/login', '/deputies/manifest.webmanifest', '/icon.svg', '/manifest.webmanifest', '/brand/605-art.jpg', '/brand/605-icon-180.png', '/brand/605-icon-192.png', '/brand/605-icon-512.png'])));
-  self.skipWaiting();
+  // One optional route/icon failing must not prevent activation or invalidate
+  // an existing installation. Prior working pages remain until replaced.
+  event.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('samgad-shell-') && key !== SHELL).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(self.clients.claim());
 });
 self.addEventListener('fetch', event => {
   const req = event.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
-  if (req.mode === 'navigate' && ['/', '/login', '/deputies', '/deputies/login'].includes(url.pathname)) {
-    event.respondWith(fetch(req).then(response => {
-      if (response.ok && !response.redirected) { const copy = response.clone(); event.waitUntil(caches.open(SHELL).then(cache => cache.put(url.pathname, copy))); }
+  if (req.mode === 'navigate' && pages.has(url.pathname)) {
+    const previous = caches.open(SHELL).then(cache => cache.match(url.pathname)).catch(() => undefined);
+    const fresh = previous.then(old => fetchSoon(req, undefined, old ? 3500 : 12000));
+    event.waitUntil(fresh.then(response => {
+      if (response.ok && !response.redirected) return publishShell(url.pathname, response.clone());
+    }).catch(() => undefined));
+    event.respondWith(fresh.then(async response => {
+      if (response.status >= 500) return (await previous) || response;
       return response;
-    }).catch(async () => (await caches.match(url.pathname)) || Response.error()));
+    }).catch(async () => (await previous) || Response.error()));
     return;
   }
-  if (url.pathname.startsWith('/_next/static/') || ['/icon.svg', '/manifest.webmanifest', '/deputies/manifest.webmanifest', '/brand/605-art.jpg', '/brand/605-icon-180.png', '/brand/605-icon-192.png', '/brand/605-icon-512.png'].includes(url.pathname)) {
-    event.respondWith(caches.match(req).then(cached => cached || fetch(req).then(response => {
-      if (response.ok) { const copy = response.clone(); event.waitUntil(caches.open(SHELL).then(cache => cache.put(req, copy))); }
-      return response;
-    })));
+  if (staticPath(url.pathname) || publicFiles.has(url.pathname)) {
+    const lookup = caches.open(SHELL).then(cache => cache.match(req)).catch(() => undefined);
+    const response = lookup.then(cached => cached || fetch(req));
+    event.waitUntil(response.then(async result => {
+      if (!result.ok || result.redirected || result.headers.get('content-type')?.includes('text/html')) return;
+      const copy = result.clone();
+      if (!await lookup) await (await caches.open(SHELL)).put(req, copy);
+    }).catch(() => undefined));
+    event.respondWith(response);
   }
 });
-
 self.addEventListener('message', event => {
   if (event.data?.type !== 'PRECACHE') return;
-  const assets = event.data.assets.filter(name => { const url = new URL(name); return url.origin === self.location.origin && url.pathname.startsWith('/_next/static/'); });
-  event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(assets)).then(() => event.ports[0]?.postMessage({ ok: true })).catch(() => event.ports[0]?.postMessage({ ok: false })));
+  const path = typeof event.data.path === 'string' && pages.has(event.data.path) ? event.data.path : '/';
+  const alternate = path === '/' ? '/deputies' : path === '/deputies' ? '/' : undefined;
+  const prewarm = publishShell(path).then(ok => event.ports[0]?.postMessage({ ok }));
+  event.waitUntil(Promise.all([prewarm, alternate ? publishShell(alternate) : undefined]));
 });
 
 // An empty authenticated Web Push wakes this worker. Event details are fetched

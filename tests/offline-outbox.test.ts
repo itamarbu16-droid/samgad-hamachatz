@@ -216,3 +216,49 @@ it('keeps an online update without a real acknowledgment and retries with the or
  await syncPending();expect(await offlineStatus()).toHaveLength(0);
  expect(new Set(bodies.map(b=>b.clientRequestId)).size).toBe(1);
 });
+
+it('opens the saved workspace during a server outage but still respects a permission error', async () => {
+  await apiFetch('/api/workspace');
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error:'unavailable'},{status:503})));
+  expect(await (await apiFetch('/api/workspace')).json()).toMatchObject(workspace);
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error:'denied'},{status:403})));
+  expect((await apiFetch('/api/workspace')).status).toBe(403);
+});
+
+it('acknowledges a created rhythm task even when the follow-up read fails and lets the other writes through', async () => {
+  await apiFetch('/api/workspace');online=false;
+  await apiFetch('/api/rhythm/items',{method:'POST',body:JSON.stringify({title:'Independent item'})});
+  await apiFetch('/api/tasks',{method:'POST',body:JSON.stringify({title:'Other task'})});
+  online=true;
+  const seen:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if (init?.method==='POST') {
+      seen.push(url);
+      return url.includes('rhythm') ? Response.json({item:{id:'created'}}) : Response.json({task:{id:'other'}});
+    }
+    return url.includes('rhythm') ? new Response(null,{status:503}) : Response.json(workspace);
+  }));
+  await syncPending();
+  expect(seen).toEqual(['/api/rhythm/items','/api/tasks']);
+  expect(await offlineStatus()).toHaveLength(0);
+});
+
+it('holds dependent occurrence on failed ID lookup without blocking an independent edit', async () => {
+  await apiFetch('/api/workspace');online=false;
+  await apiFetch('/api/rhythm/items',{method:'POST',body:JSON.stringify({title:'Item'})});
+  const [create]=await offlineStatus();
+  await apiFetch('/api/rhythm/occurrences/local-'+create.id,{method:'PATCH',body:JSON.stringify({version:1,done:true})});
+  await apiFetch('/api/tasks',{method:'POST',body:JSON.stringify({title:'Other task'})});
+  online=true;
+  const writes:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+    if (init?.method) {
+      writes.push(url);
+      return url.includes('rhythm') ? Response.json({item:{id:'created'}}) : Response.json({task:{id:'other'}});
+    }
+    return url.includes('rhythm') ? new Response(null,{status:503}) : Response.json(workspace);
+  }));
+  await syncPending();
+  expect(writes).toEqual(['/api/rhythm/items','/api/tasks']);
+  expect((await offlineStatus()).map(op=>op.url)).toEqual(['/api/rhythm/items','/api/rhythm/occurrences/local-'+create.id]);
+});
