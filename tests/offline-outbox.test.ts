@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
-import { apiFetch, discardBlocked, offlineStatus, syncPending } from '../src/lib/offline';
+import { apiFetch, discardBlocked, inspectConflict, offlineStatus, retryReviewedConflict, syncPending } from '../src/lib/offline';
 const workspace={user:{id:'first',name:'First'},tasks:[],decisions:[]};
 let online=true;
 let storage:Map<string,string>;
@@ -156,7 +156,7 @@ it('lets a new task update sync while retaining seven held edits, without replay
  expect(seven).toHaveLength(7);expect(seven.every(q=>q.blocked)).toBe(true);
  calls.mockClear();
  await syncPending();
- expect(calls).not.toHaveBeenCalled(); // No pointless identity request holding the local cleanup.
+ expect(calls).toHaveBeenCalledTimes(1); // Refresh once to compare; never resend held writes.
  const fresh=await (await apiFetch('/api/workspace')).json();
  expect(fresh.tasks[0]).toMatchObject({version:9,status:'open'});
  expect((await change('old',9)).status).toBe(409);
@@ -261,4 +261,76 @@ it('holds dependent occurrence on failed ID lookup without blocking an independe
   await syncPending();
   expect(writes).toEqual(['/api/rhythm/items','/api/tasks']);
   expect((await offlineStatus()).map(op=>op.url)).toEqual(['/api/rhythm/items','/api/rhythm/occurrences/local-'+create.id]);
+});
+
+it('reconciles an older conflict automatically only after the live value matches, without overwriting',async()=>{
+ await apiFetch('/api/workspace');online=false;
+ await apiFetch('/api/tasks/x',{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})});
+ let status='open';online=true;
+ const write=vi.fn();
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='PATCH'){write();return Response.json({error:'conflict'},{status:409});}
+  return Response.json({...workspace,tasks:[{id:'x',version:5,title:'Example',status}]});
+ }));
+ await syncPending();await syncPending();
+ expect(await offlineStatus()).toHaveLength(1);
+ status='completed';await syncPending();
+ expect(await offlineStatus()).toHaveLength(0);
+ expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('requires the exact reviewed version before replaying a conflicting write',async()=>{
+ await apiFetch('/api/workspace');online=false;
+ await apiFetch('/api/tasks/x',{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})});
+ const [original]=await offlineStatus();
+ let v=5;let status='open';online=true; const writes: {version:number;clientRequestId:string;status:string}[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='PATCH'){
+   const data=JSON.parse(String(init.body));writes.push(data);
+   if(data.version!==v)return Response.json({error:'conflict'},{status:409});
+   v++;status=data.status;return Response.json({task:{id:'x',version:v,status}});
+  }
+  return Response.json({...workspace,tasks:[{id:'x',version:v,title:'Example',status}]});
+ }));
+ await syncPending();
+ const first=(await inspectConflict(original.id))!;
+ expect(first).toMatchObject({version:5,matches:false,fields:[{label:'מצב',server:'פתוחה',local:'בוצעה'}]});
+ v=6;
+ await expect(retryReviewedConflict(first)).rejects.toThrow('המצב בשרת השתנה');
+ expect(writes).toHaveLength(1);
+ const updated=(await inspectConflict(original.id))!;
+ await retryReviewedConflict(updated);
+ expect(writes.map(row=>row.version)).toEqual([1,6]);
+ expect(writes[1].clientRequestId).not.toBe(writes[0].clientRequestId);
+ expect(await offlineStatus()).toHaveLength(0);
+});
+
+it('keeps approval-sensitive operations and another organization’s conflicts out of automatic resolution',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...workspace,user:{...workspace.user,organizationId:'original'}})));
+ await apiFetch('/api/workspace');online=false;
+ await apiFetch('/api/tasks/x',{method:'PATCH',body:JSON.stringify({version:1,status:'completed'})});
+ let org='original';online=true;
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==='PATCH')return Response.json({error:'conflict'},{status:409});
+  return Response.json({...workspace,user:{...workspace.user,organizationId:org},tasks:[{id:'x',title:'Example',version:5,status:'pending_review'}]});
+ }));
+ await syncPending();await syncPending();expect(await offlineStatus()).toHaveLength(1);
+ org='new';await syncPending();
+ const [op]=await offlineStatus();expect(op.conflict).toBe(true);
+ await expect(inspectConflict(op.id)).rejects.toThrow('לא ניתן לאמת');
+});
+
+it('recognizes a matching saved rhythm completion but does not remove a different performedOn date',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json(workspace)));
+ await apiFetch('/api/workspace');online=false;
+ await apiFetch('/api/rhythm/occurrences/occ',{method:'PATCH',body:JSON.stringify({version:1,done:true,performedOn:'2026-11-25'})});
+ online=true;
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='PATCH')return Response.json({error:'conflict'},{status:409});
+  if(url.includes('rhythm'))return Response.json({items:[{id:'item',creatorId:'first',assigneeIds:['first'],title:'Example'}],occurrences:[{id:'occ',itemId:'item',version:5,completions:{first:'2026-11-24T10:00:00.000Z'}}]});
+  return Response.json(workspace);
+ }));
+ await syncPending();await syncPending();
+ const [op]=await offlineStatus();expect(op.conflict).toBe(true);
+ expect(await inspectConflict(op.id)).toMatchObject({matches:false,fields:[{server:'בוצעה · 2026-11-24',local:'בוצעה · 2026-11-25'}]});
 });

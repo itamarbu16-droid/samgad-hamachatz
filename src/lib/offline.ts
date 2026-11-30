@@ -2,10 +2,11 @@ import {DOCUMENT_REQUEST_TIMEOUT_MS} from './document-uploads';
 // Durable, account-scoped outbox. Authentication tokens never enter browser storage.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>; // API snapshots contain heterogeneous entity records.
-export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string; conflict?: true; rejected?: true };
+export type Pending = { id: string; url: string; method: string; body: Row; title: string; error?: string; conflict?: true; rejected?: true; recoveryOriginal?: Row };
 type State = { user: Row; snapshots: Record<string, Row>; queue: Pending[] };
 const DB = 'samgad-offline-v1';
 const ACTIVE = 'samgad-offline-account';
+const rhythmRecoveryLastRun = new Map<string,number>();
 let fallbackLock: Promise<unknown> = Promise.resolve();
 export function locked<T>(fn: () => Promise<T>): Promise<T> {
   if (navigator.locks) return navigator.locks.request(DB, fn);
@@ -130,6 +131,136 @@ function visibleQueue(state: State) {
   const blocked = blockedChanges(state);
   return state.queue.filter(op => !blocked.has(op.id));
 }
+const taskFields: Record<string, string> = {
+  title: 'כותרת', description: 'תיאור', ownerId: 'אחראי', domainId: 'תחום', companyId: 'פלוגה',
+  priority: 'עדיפות', status: 'מצב', dueDate: 'תג״ב', blockerReason: 'סיבת עיכוב', requiresReview: 'נדרש אישור',
+};
+const itemFields: Record<string, string> = {
+  title: 'כותרת', description: 'תיאור', important: 'חשוב', manualUrgent: 'דחוף',
+  archived: 'הועבר לארכיון', category: 'קטגוריה', hasDeadline: 'יש תג״ב', startDate: 'מועד', recipientIds: 'אחראים',
+};
+const stateLabels: Record<string, string> = {
+  open: 'פתוחה', in_progress: 'בביצוע', blocked: 'חסומה', pending_review: 'ממתינה לאישור',
+  completed: 'בוצעה', archived: 'בארכיון', task: 'משימה', point: 'נקודה לעיסוק',
+  urgent: 'דחופה', normal: 'רגילה', high: 'גבוהה', low: 'נמוכה',
+};
+type ConflictValue = string | number | boolean | null | string[];
+export type ConflictReview = {
+  id: string; title: string; version: number;
+  fields: { label: string; server: string; local: string }[];
+  matches: boolean;
+};
+function sameScope(state: State, workspace: Row) {
+  return workspace.user?.id === state.user.id &&
+    (!state.user.organizationId || workspace.user.organizationId === state.user.organizationId);
+}
+function sameValue(a: unknown, b: unknown) {
+  return Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((x,i)=>x===b[i]) : a === b;
+}
+function reviewValue(value: ConflictValue, field: string, workspace: Row, rhythm: Row | null): string {
+  if (value === null || value === '') return 'ריק';
+  const resolve = (id: string) => {
+    const rows = field === 'domainId' ? workspace.domains : field === 'companyId' ? workspace.companies : rhythm?.people || workspace.users;
+    return rows?.find((r: Row) => r.id === id)?.name || 'לא זמין בתצוגה';
+  };
+  if (Array.isArray(value)) return value.length ? value.map(resolve).join(', ') : 'ללא';
+  if (typeof value === 'boolean') return value ? 'כן' : 'לא';
+  if (typeof value === 'string' && ['ownerId','domainId','companyId','recipientIds'].includes(field)) return resolve(value);
+  if (typeof value === 'string' && ['status','priority','category'].includes(field)) return stateLabels[value] || value;
+  return String(value);
+}
+function conflictReview(state: State, op: Pending, workspace: Row, rhythm: Row | null): ConflictReview | null {
+  const target=writeTarget(state,op);
+  if (!op.conflict || op.method!=='PATCH' || target.id.startsWith('local-')) return null;
+  const row=target.kind==='task' ? workspace.tasks?.find((r: Row)=>r.id===target.id)
+    : (target.kind==='item' ? rhythm?.items : rhythm?.occurrences)?.find((r: Row)=>r.id===target.id);
+  const item=target.kind==='occurrence' && rhythm?.items?.find((r: Row)=>r.id===row?.itemId);
+  if (!row || !Number.isInteger(row.version) || (target.kind==='occurrence' && !item)) return null;
+  const {version: originalVersion, clientRequestId, ...body}=op.body;
+  void clientRequestId;
+  if (!Number.isInteger(originalVersion) || row.version < originalVersion || (target.kind==='occurrence' && body.review)) return null;
+  const fields: ConflictReview['fields'] = [];
+  let matches = true;
+  function add(label: string, current: ConflictValue, requested: ConflictValue, field: string) {
+    matches &&= sameValue(current,requested);
+    fields.push({label,server:reviewValue(current,field,workspace,rhythm),local:reviewValue(requested,field,workspace,rhythm)});
+  }
+  if (target.kind==='occurrence') {
+    if (Object.keys(body).some(key=> !['done','recipientId','recipientIds','performedOn'].includes(key)) || typeof body.done!=='boolean') return null;
+    const recipients: unknown = body.recipientIds ?? [body.recipientId ?? state.user.id];
+    if (!Array.isArray(recipients) || !recipients.length || recipients.some(id=>typeof id!=='string' || !item.assigneeIds.includes(id))) return null;
+    for (const id of new Set<string>(recipients)) {
+      if (id!==state.user.id && !workspace.user.permissions?.editAll) return null;
+      const isCreator=id===item.creatorId;
+      const saved=isCreator ? row.completions?.[id] : row.reports?.[id];
+      // For an assigned user, a new report must never automatically stand in for a prior approval.
+      if (!isCreator && row.completions?.[id]) return null;
+      const date = typeof saved==='string' ? saved.slice(0,10) : null;
+      const current = saved ? (isCreator ? 'בוצעה' : 'דווחה')+(date ? ' · '+date : '') : 'לא בוצעה';
+      const requested = body.done ? (isCreator ? 'בוצעה' : 'דווחה')+(body.performedOn ? ' · '+body.performedOn : '') : 'לא בוצעה';
+      matches &&= Boolean(saved)===body.done && (!body.performedOn || date===body.performedOn);
+      const person = rhythm?.people?.find((r: Row)=>r.id===id)?.name;
+      fields.push({label: person ? 'ביצוע · '+person : 'ביצוע', server: current, local: requested});
+    }
+  } else {
+    const labels=target.kind==='task'?taskFields:itemFields;
+    for (const [field,value] of Object.entries(body)) {
+      if (!Object.prototype.hasOwnProperty.call(labels,field)) return null;
+      const current=row[field==='recipientIds'?'assigneeIds':field];
+      if (current===undefined || value===undefined) return null;
+      add(labels[field],current,value,field);
+    }
+  }
+  if (!fields.length) return null;
+  return {id:op.id,title:(target.kind==='occurrence'?item.title:row.title)||op.title,version:row.version,fields,matches:matches&&row.version>originalVersion};
+}
+async function currentConflictSources(state: State, op: Pending) {
+  if (!navigator.onLine) throw Error('יש להתחבר לאינטרנט כדי להשוות');
+  const identity=await network('/api/workspace',{cache:'no-store'});
+  const workspace=identity.ok?await identity.json().catch(()=>null):null;
+  if (!workspace || !sameScope(state,workspace) || workspace.user.permissions?.guest) throw Error('לא ניתן לאמת את החשבון כרגע');
+  let rhythm: Row | null=null;
+  if (writeTarget(state,op).kind!=='task') {
+    const response=await network('/api/rhythm?month='+new Date().toISOString().slice(0,7),{cache:'no-store'});
+    if (response.ok) rhythm=await response.json().catch(()=>null);
+  }
+  return {workspace,rhythm};
+}
+function firstConflict(state: State,id: string) {
+  const index=state.queue.findIndex(op=>op.id===id && op.conflict);
+  if(index<0) return null;
+  const op=state.queue[index], target=writeTarget(state,op);
+  return state.queue.slice(0,index).some(other=>intersects(target,writeTarget(state,other)))?null:op;
+}
+export async function inspectConflict(id: string) {
+  return locked(async()=>{
+    const state=await read(), op=state && firstConflict(state,id);
+    if (!state || !op) return null;
+    const {workspace,rhythm}=await currentConflictSources(state,op);
+    return conflictReview(state,op,workspace,rhythm);
+  });
+}
+export async function retryReviewedConflict(review: ConflictReview) {
+  await locked(async()=>{
+    const state=await read(), op=state && firstConflict(state,review.id);
+    if (!state || !op) throw Error('השינוי כבר טופל או ממתין לשינוי קודם');
+    const {workspace,rhythm}=await currentConflictSources(state,op);
+    const current=conflictReview(state,op,workspace,rhythm);
+    if (!current || JSON.stringify(current)!==JSON.stringify(review)) throw Error('המצב בשרת השתנה. בדוק שוב לפני שמירה');
+    if (current.matches) {
+      state.queue=state.queue.filter(entry=>entry.id!==op.id);
+    } else {
+      // Only this explicitly reviewed write is rebased. The server still
+      // enforces authorization and checks the fresh version atomically.
+      op.recoveryOriginal ||= structuredClone(op.body);
+      op.body={...op.body,version:current.version,clientRequestId:crypto.randomUUID()};
+      delete op.conflict; delete op.error;
+    }
+    await write(state);
+  });
+  await syncPending();
+  window.dispatchEvent(new Event('samgad:saved'));
+}
 export async function offlineStatus() {
   const state = await read();
   if (!state) return [];
@@ -239,21 +370,43 @@ export async function syncPending() {
   await locked(async () => {
     const state = await read(); if (!state?.queue.length) return;
     const first = visibleQueue(state)[0];
-    if (!first) return;
+    const alreadyHeld=state.queue.find(op=>op.conflict);
+    const candidate=first || alreadyHeld;
+    if (!candidate) return;
     // Check account identity before replay, even if cookies changed in another tab.
     let identity: Response;
     try { identity = await network('/api/workspace', { cache: 'no-store' }); }
-    catch { first.error = 'לא ניתן להגיע לשרת כרגע. השינויים שמורים במכשיר'; await write(state); return; }
-    if (!identity.ok) { first.error = identity.status === 401 ? 'יש להתחבר מחדש כדי לסנכרן; השינויים שמורים במכשיר' : 'לא ניתן לאמת הרשאות. השינויים נשמרו'; await write(state); return; }
+    catch { if(first){first.error = 'לא ניתן להגיע לשרת כרגע. השינויים שמורים במכשיר'; await write(state);} return; }
+    if (!identity.ok) { if(first){first.error = identity.status === 401 ? 'יש להתחבר מחדש כדי לסנכרן; השינויים שמורים במכשיר' : 'לא ניתן לאמת הרשאות. השינויים נשמרו'; await write(state);} return; }
     const workspace = await identity.json().catch(() => null);
-    if (typeof workspace?.user?.id !== 'string') { first.error = 'לא ניתן לאמת את החיבור כרגע. השינויים שמורים במכשיר'; await write(state); return; }
-    if (workspace.user.id !== state.user.id) { first.error = 'השינויים שייכים לחשבון אחר. יש לחזור לחשבון המקורי'; await write(state); return; }
+    if (typeof workspace?.user?.id !== 'string') { if(first){first.error = 'לא ניתן לאמת את החיבור כרגע. השינויים שמורים במכשיר'; await write(state);} return; }
+    if (!sameScope(state,workspace)) { if(first){first.error = 'השינויים שייכים לחשבון אחר. יש לחזור לחשבון המקורי'; await write(state);} return; }
     const held: WriteTarget[] = [];
     let changed = false;
+    let rhythmSource: Promise<Row | null> | undefined;
+    const written: WriteTarget[] = [];
+    // Reads may prove the exact requested state is already present. There
+    // is no automatic overwrite, and dependents are never skipped blindly.
+    const settleAlreadySaved = async (op: Pending, target: WriteTarget, mayReadRhythm: boolean) => {
+      if (workspace.user.permissions?.guest || written.some(other=>intersects(other,target))) return false;
+      if (target.kind!=='task' && !mayReadRhythm) return false;
+      if (target.kind!=='task' && !rhythmSource) {
+        rhythmRecoveryLastRun.set(state.user.id,Date.now());
+        rhythmSource=network('/api/rhythm?month='+new Date().toISOString().slice(0,7),{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+      }
+      const review=conflictReview(state,op,workspace,rhythmSource ? await rhythmSource : null);
+      if (!review?.matches) return false;
+      state.queue=state.queue.filter(entry=>entry.id!==op.id);
+      await write(state); changed=true; return true;
+    };
+    const autoReviewTime = Date.now();
+    const canReadRhythm = autoReviewTime - (rhythmRecoveryLastRun.get(state.user.id)||0) >= 60000;
     for (const op of [...state.queue]) {
       const target = writeTarget(state, op);
-      if (op.conflict || op.rejected || held.some(other => intersects(other, target))) {
-        held.push(target); continue;
+      if (held.some(other => intersects(other, target)) || op.rejected) { held.push(target); continue; }
+      if(op.conflict) {
+        if(!await settleAlreadySaved(op,target,canReadRhythm)) held.push(target);
+        continue;
       }
       let response: Response;
       try { response = await network(op.url, { method: op.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(op.body) }); }
@@ -280,6 +433,7 @@ export async function syncPending() {
       if (!acknowledges(result,op,target)) {
         op.error = 'לא התקבל אישור שמירה תקין מהשרת'; await write(state); break;
       }
+      written.push(target);
       const temporaryId = `local-${op.id}`;
       let realId: string | undefined, occurrenceId: string | undefined;
       if (op.method === 'POST') {

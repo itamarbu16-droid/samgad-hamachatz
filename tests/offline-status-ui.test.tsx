@@ -6,7 +6,7 @@ import OfflineStatus from '../src/components/offline-status';
 import {discardBlocked, discardPending, offlineStatus, syncPending} from '../src/lib/offline';
 
 vi.mock('../src/lib/offline',()=>({
-  offlineStatus: vi.fn(), syncPending: vi.fn(), discardBlocked: vi.fn(), discardPending: vi.fn(),
+  offlineStatus: vi.fn(), syncPending: vi.fn(), discardBlocked: vi.fn(), discardPending: vi.fn(), inspectConflict: vi.fn(), retryReviewedConflict: vi.fn(),
 }));
 Object.assign(globalThis,{React,IS_REACT_ACT_ENVIRONMENT:true});
 

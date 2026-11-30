@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from 'react';
-import { discardBlocked, discardPending, offlineStatus, syncPending, type Pending } from '@/lib/offline';
+import { discardBlocked, discardPending, inspectConflict, offlineStatus, retryReviewedConflict, syncPending, type ConflictReview, type Pending } from '@/lib/offline';
 export default function OfflineStatus() {
-  const [online, setOnline] = useState(true), [pending, setPending] = useState<(Pending & { blocked: boolean })[]>([]), [error, setError] = useState(''), [ready, setReady] = useState(false), [busy, setBusy] = useState<'' | 'sync' | 'cleanup'>(''), [expanded, setExpanded] = useState(false);
+  const [online, setOnline] = useState(true), [pending, setPending] = useState<(Pending & { blocked: boolean })[]>([]), [error, setError] = useState(''), [ready, setReady] = useState(false), [busy, setBusy] = useState<'' | 'sync' | 'cleanup' | 'review'>(''), [expanded, setExpanded] = useState(false);
+  const [review, setReview] = useState<ConflictReview | null>(null);
   useEffect(() => {
     let mounted = true;
     let stopWorker = () => {};
@@ -42,10 +43,10 @@ export default function OfflineStatus() {
   const blocked = pending.filter(op => op.blocked);
   const message = error || pending.find(op => op.error && !op.blocked)?.error;
   if (online && !pending.length && !message) return null;
-  async function run(kind: 'sync' | 'cleanup', action: () => Promise<unknown>) {
+  async function run(kind: 'sync' | 'cleanup' | 'review', action: () => Promise<unknown>) {
     setBusy(kind); setError('');
     try { await action(); }
-    catch { setError('לא ניתן לעדכן את השינויים השמורים. נסה שוב'); }
+    catch (error) { setError(kind==='review' && error instanceof Error ? error.message : 'לא ניתן לעדכן את השינויים השמורים. נסה שוב'); }
     finally { setBusy(''); }
   }
   return <aside className="offline-status offline-pending" aria-label="מצב סנכרון">
@@ -75,6 +76,20 @@ export default function OfflineStatus() {
       <ul>{pending.map(op => <li key={op.id}>
         <strong>{op.title}</strong>
         {(op.error || op.blocked) && <p>{op.error || 'ממתין לשינוי קודם באותה משימה'}</p>}
+        {op.conflict && <button type="button" disabled={!online || Boolean(busy)} onClick={() => void run('review', async () => {
+          setReview(null);
+          const found=await inspectConflict(op.id);
+          if(found) setReview(found);
+          else setError('לא ניתן להשוות את השינוי הזה בבטחה כרגע. הוא נשאר במכשיר');
+        })}>{busy==='review' ? 'בודק…' : 'השווה מול השרת'}</button>}
+        {review?.id===op.id && <div>
+          <p><strong>{review.title}</strong></p>
+          {review.fields.map((field,index)=><p key={index}><strong>{field.label}:</strong> בשרת: {field.server} · באייפון: {field.local}</p>)}
+          <button type="button" disabled={!online || Boolean(busy)} onClick={()=>{
+            if(!review.matches && !confirm('לשמור את הערכים מהאייפון במקום הערכים שמוצגים בשרת? רק השינוי הזה יישלח מחדש.')) return;
+            void run('review',async()=>{await retryReviewedConflict(review); setReview(null);});
+          }}>{review.matches ? 'סגור שינוי שכבר נשמר' : 'שמור את הערכים מהאייפון'}</button>
+        </div>}
         <details><summary>פרטי השינוי שנשמר</summary><pre dir="ltr">{JSON.stringify(op.body, null, 2)}</pre></details>
       </li>)}</ul>
       {!blocked.length && <button type="button" disabled={Boolean(busy)} onClick={() => {
