@@ -1,5 +1,6 @@
 "use client";
 import TrackingTables from "./tracking-tables";
+import ArmonReference from "./armon-reference";
 import {DocumentUploadJob,useDocumentUpload} from "./document-upload-provider";
 import {useDocumentOrganizer} from "./document-organizer";
 import { apiFetch } from "@/lib/offline";
@@ -307,6 +308,7 @@ export default function DocumentLibrary({
           {notice}
         </p>
       )}
+      {!query && section === "library" && current?.parent === null && current.name === "ארמו״ן" && <ArmonReference />}
       {!query && (
         <div className="document-folder-grid">
           {visibleFolders.map((item) => {
