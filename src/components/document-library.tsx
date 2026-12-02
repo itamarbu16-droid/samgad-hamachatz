@@ -1,6 +1,7 @@
 "use client";
 import TrackingTables from "./tracking-tables";
-import ArmonReference from "./armon-reference";
+import ArmonReference, { ArmonPdfLink } from "./armon-reference";
+import { armonPdf } from "@/lib/armon-reference";
 import {DocumentUploadJob,useDocumentUpload} from "./document-upload-provider";
 import {useDocumentOrganizer} from "./document-organizer";
 import { apiFetch } from "@/lib/offline";
@@ -308,7 +309,7 @@ export default function DocumentLibrary({
           {notice}
         </p>
       )}
-      {!query && section === "library" && current?.parent === null && current.name === "ארמו״ן" && <ArmonReference />}
+      {!query && section === "library" && current?.parent === null && current.name === "ארמו״ן" && <><ArmonPdfLink /><ArmonReference /></>}
       {!query && (
         <div className="document-folder-grid">
           {visibleFolders.map((item) => {
@@ -516,9 +517,9 @@ export default function DocumentLibrary({
                     </>
                   )}
                 </p>
-                {selected.body && (
-                  <div className="document-body">{selected.body}</div>
-                )}
+                {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
+                  ? <ArmonPdfLink />
+                  : selected.body && <div className="document-body">{selected.body}</div>}
                 {selected.attachments.length === 1 && <DocumentAttachmentPreview file={selected.attachments[0]} />}
                 <div className="document-attachments">
                   {selected.attachments.map((file) => (

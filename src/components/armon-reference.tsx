@@ -1,7 +1,11 @@
 "use client";
 import { useState } from "react";
 import styles from "./armon-reference.module.css";
-import { findArmonReference, armonPrompts } from "@/lib/armon-reference";
+import { findArmonReference, armonPrompts, armonPdf } from "@/lib/armon-reference";
+
+export function ArmonPdfLink() {
+  return <a className="button secondary" href={armonPdf} target="_blank" rel="noopener noreferrer">פתח PDF באתר צה״ל</a>;
+}
 
 export default function ArmonReference() {
   const [question, setQuestion] = useState("");
