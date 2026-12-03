@@ -24,6 +24,7 @@ import {ManualDevicePrompt} from "./manual-device-prompt";
 import PersonalRhythm from "./personal-rhythm";
 import ResponsibilitySummary from "./responsibility-summary";
 import TaskTools from "./task-tools";
+import {MeetingReportButton} from "./meeting-report-button";
 import {useTaskMutations} from "./use-rhythm";
 import { Modal, Empty, PanelHeading } from "./workspace-primitives";
 import {
@@ -597,6 +598,7 @@ function WorkspaceContent() {
           {view === "calendar" && <Schedule owner={Boolean(data.user.permissions?.manageAccess)} manager={ownerInterface}/>}
           {view === "access" && data.user.permissions?.manageAccess && <AccessSettings />}
           {guest && <div className="guest-banner">מצב צפייה בלבד · האזור האישי אינו מוצג <a href="/login">כניסה לחשבון לעריכת המשימות שלך</a></div>}
+          {view === "tasks" && !guest && ownerInterface && data.user.id === data.user.workspaceOwnerId && <MeetingReportButton key={data.user.id}/>}
           {view === "tasks" && (
             <PersonalRhythm
               key={data.user.id}

@@ -1,0 +1,64 @@
+export type ReviewSource = {
+  generatedAt: string;
+  today: string;
+  people: { id: string; name: string }[];
+  records: {
+    category: string; personal: boolean; title: string; dueDate: string | null;
+    status: string; overdue: boolean; shared: boolean; blocked: boolean;
+    assigneeIds: string[]; awaitingApprovalIds: string[]; outstandingAssigneeIds: string[];
+  }[];
+};
+type Action = 'late' | 'open' | 'approval';
+export type MeetingRow = { title: string; roles: string[]; due: string | null; lateDays: number; action: Action; blocked: boolean };
+
+// This export is for administrative presentation, not a bulk dump of task text.
+// Keep exact titles for recognized routine records only. Do not append free-text fields.
+const routineTitles = new Set([
+  'הוספת שמות חיילים חדשים למעקבי בטיחות', 'עדכון שמות במעקבי בטיחות',
+  'הכנסת גנרטור רזרבי', 'משיכת מטף 150', 'הגשת תחקיר רנגלר',
+  'עדכון טבלת נוכחות', 'סיכום ישיבת סגנים', 'הכנת מצגת לישיבת סגנים',
+  'עדכון רשימת קשר', 'תיאום ישיבת סגנים', 'השלמת טופס נוכחות',
+]);
+const routineWeek = /^(?:(?:(?:מילוי )?מעקב(?:י)? בטיחות|(?:העברת )?שעת בטיחות) (?:שבוע )?)(?:[1-9]|[1-4][0-9]|5[0-3])$/u;
+const roleLabel = /^(?:סמ[״"]פ (?:[א-ה][׳']?|צמ[״"]ה|הוריקן)|סמפ[״"]מ|ממח[״"]גית|סקשר[״"]גית|חוג[״"]ד|קל[״"]ג|רל[״"]שית|מני[״"]ג|מטה 2)$/u;
+function validDue(value: string | null) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+}
+export function buildMeetingReport(source: ReviewSource) {
+  const names = new Map(source.people.map(p => [p.id, p.name.trim()]));
+  const rows: MeetingRow[] = [];
+  let excluded = 0;
+  const totals = {late:0, open:0, approval:0};
+  for (const r of source.records) {
+    if (r.personal || r.category !== 'task' || ['completed','cancelled'].includes(r.status)) continue;
+    const title = r.title.trim();
+    const pending = r.awaitingApprovalIds.length > 0 || r.status === 'pending_review';
+    const outstanding = !r.shared || !pending ? r.outstandingAssigneeIds : [];
+    if (pending) totals.approval++;
+    if (!pending || outstanding.length) totals[r.overdue ? 'late' : 'open']++;
+    if (!routineTitles.has(title) && !routineWeek.test(title)) { excluded++; continue; }
+    const due = validDue(r.dueDate);
+    const roles = (ids: string[]) => {
+      if (r.shared) return ['משימה משותפת'];
+      return [...new Set(ids.map(id => {
+        const role = names.get(id) ?? '';
+        return roleLabel.test(role) ? role : 'אחראי נוסף';
+      }))];
+    };
+    if (!pending || outstanding.length) rows.push({
+      title, roles:roles(outstanding.length ? outstanding : r.assigneeIds), due, blocked:r.blocked,
+      lateDays:r.overdue && due ? Math.max(0, (Date.parse(source.today)-Date.parse(due))/86400000) : 0, action:r.overdue ? 'late' : 'open',
+    });
+    if (pending) rows.push({title, roles:roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds), due, lateDays:0, action:'approval', blocked:false});
+  }
+  rows.sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
+  const byRole = new Map<string, Record<Action,number>>();
+  for (const row of rows) for (const role of row.roles.length ? row.roles : ['ללא שיוך']) {
+    const status = byRole.get(role) ?? {late:0,open:0,approval:0};
+    status[row.action]++;
+    byRole.set(role,status);
+  }
+  return {generatedAt:source.generatedAt,today:source.today,rows,excluded,totals,
+    roles:[...byRole].sort(([a],[b])=>a.localeCompare(b,'he')).map(([role,s])=>({role,...s}))};
+}
+export type MeetingReport = ReturnType<typeof buildMeetingReport>;

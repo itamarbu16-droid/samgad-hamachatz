@@ -6,6 +6,7 @@ import {getAuth} from '../src/server/auth';
 import {principalFor} from '../src/server/service';
 import {readOwnerReview} from '../src/server/daily-review';
 import {GET} from '../src/app/api/daily-review/route';
+import {GET as GET_REPORT} from '../src/app/api/meeting-report/route';
 import * as s from '../src/server/schema';
 let ownerId:string,otherId:string,cookie:string;
 beforeAll(async()=>{
@@ -46,5 +47,16 @@ it('preserves privacy of other members personal points and tasks',async()=>{
  const [domain]=await db.select().from(s.domains).where(eq(s.domains.organizationId,'demo-org')).limit(1);
  await db.insert(s.tasks).values({id:'review-private-legacy',organizationId:'demo-org',domainId:domain.id,creatorId:otherId,ownerId:otherId,title:'other-private-legacy'});
  expect(JSON.stringify(await (await GET(request())).json())).not.toContain('other-private-');
+});
+it('exports a fresh administrative snapshot only to an authenticated owner',async()=>{
+ const anon=await GET_REPORT(new Request('http://localhost:3000/api/meeting-report'));
+ expect(anon.status).toBe(401);expect(anon.headers.get('cache-control')).toContain('no-store');
+ const before=await snapshot(), reply=await GET_REPORT(request());
+ expect(reply.status).toBe(200);expect(reply.headers.get('cache-control')).toContain('no-store');
+ const report=await reply.json();
+ expect(report).toMatchObject({today:expect.any(String),totals:expect.any(Object),rows:expect.any(Array)});
+ expect(report).not.toHaveProperty('people');expect(report).not.toHaveProperty('ownerId');
+ expect(JSON.stringify(report)).not.toMatch(/other-private|foreign-secret|review-secret/);
+ expect(await snapshot()).toBe(before);
 });
 it('does not delete an expired session',async()=>{const db=await getDb();await db.update(s.session).set({expiresAt:new Date('2000-01-01')}).where(eq(s.session.userId,ownerId));const before=await snapshot();expect((await GET(request())).status).toBe(401);expect(await snapshot()).toBe(before);});
