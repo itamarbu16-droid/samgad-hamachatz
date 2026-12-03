@@ -3,13 +3,13 @@ export type ReviewSource = {
   today: string;
   people: { id: string; name: string }[];
   records: {
-    category: string; personal: boolean; title: string; dueDate: string | null;
+    category: string; personal: boolean; title: string; dueDate: string | null; createdOn?: string;
     status: string; overdue: boolean; shared: boolean; blocked: boolean;
     assigneeIds: string[]; awaitingApprovalIds: string[]; outstandingAssigneeIds: string[];
   }[];
 };
 type Action = 'late' | 'open' | 'approval';
-export type MeetingRow = { title: string; roles: string[]; due: string | null; lateDays: number; action: Action; blocked: boolean };
+export type MeetingRow = { title: string; roles: string[]; due: string | null; ageDays: number | null; lateDays: number; action: Action; blocked: boolean };
 
 // This export is for administrative presentation, not a bulk dump of task text.
 // Keep exact titles for recognized routine records only. Do not append free-text fields.
@@ -38,6 +38,9 @@ export function buildMeetingReport(source: ReviewSource) {
     if (!pending || outstanding.length) totals[r.overdue ? 'late' : 'open']++;
     if (!routineTitles.has(title) && !routineWeek.test(title)) { excluded++; continue; }
     const due = validDue(r.dueDate);
+    const created = validDue(r.createdOn??null);
+    const today = validDue(source.today);
+    const ageDays = created && today && created<=today ? (Date.parse(today)-Date.parse(created))/86400000 : null;
     const roles = (ids: string[]) => {
       if (r.shared) return ['משימה משותפת'];
       return [...new Set(ids.map(id => {
@@ -46,10 +49,10 @@ export function buildMeetingReport(source: ReviewSource) {
       }))];
     };
     if (!pending || outstanding.length) rows.push({
-      title, roles:roles(outstanding.length ? outstanding : r.assigneeIds), due, blocked:r.blocked,
+      title, roles:roles(outstanding.length ? outstanding : r.assigneeIds), due, ageDays, blocked:r.blocked,
       lateDays:r.overdue && due ? Math.max(0, (Date.parse(source.today)-Date.parse(due))/86400000) : 0, action:r.overdue ? 'late' : 'open',
     });
-    if (pending) rows.push({title, roles:roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds), due, lateDays:0, action:'approval', blocked:false});
+    if (pending) rows.push({title, roles:roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds), due, ageDays, lateDays:0, action:'approval', blocked:false});
   }
   rows.sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
   const byRole = new Map<string, Record<Action,number>>();

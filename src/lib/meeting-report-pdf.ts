@@ -64,9 +64,10 @@ export async function createMeetingPdf(report:MeetingReport):Promise<Blob> {
   for(const action of ['late','open','approval'] as const) for(const page of paginate(report.rows.filter(r=>r.action===action),8)){
     start(action==='late'?'חריגות לטיפול':action==='approval'?'משימות שממתינות לאישור':'משימות פתוחות',
       action==='late'?'ממוין לפי ימי חריגה מהתג״ב, מהגבוה לנמוך':'לפי תאריך היעד באפליקציה');
-    tabular([{s:'משימה',x:1492},{s:'אחראים',x:850},{s:'תג״ב',x:365},{s:'סטטוס',x:188}],
-      page.map(r=>[{s:r.title,x:1492,max:615},{s:r.roles.join(' · ')||'ללא שיוך',x:850,max:465},
-        {s:dateLabel(r.due),x:365,max:168},{s:r.action==='late'&&r.lateDays?`${r.lateDays} ימים`:r.blocked?'חסומה':statusText[r.action],x:188,color:r.action==='late'?accent:gold,max:110}]));
+    tabular([{s:'משימה',x:1492},{s:'אחראים',x:935},{s:'תג״ב',x:555},{s:'ימים מיצירה',x:365},{s:action==='late'?'ימי חריגה':'סטטוס',x:187}],
+      page.map(r=>[{s:r.title,x:1492,max:527},{s:r.roles.join(' · ')||'ללא שיוך',x:935,max:358},
+        {s:dateLabel(r.due),x:555,max:168},{s:r.ageDays===null?'—':String(r.ageDays),x:365},{s:r.action==='late'&&r.lateDays?String(r.lateDays):r.blocked?'חסומה':statusText[r.action],x:188,color:r.action==='late'?accent:gold,max:110}]));
+    text(1518,794,'ימים מיצירה: לפי תאריך פתיחת המשימה, לא לפי מועד השיוך לאחראי.',21,muted);
     await save();
   }
   return jpegSlidesPdf(bitmaps);

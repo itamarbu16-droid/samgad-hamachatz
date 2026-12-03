@@ -6,14 +6,14 @@ import * as s from './schema';
 
 // Never call normal workspace/rhythm helpers: they purge, initialize or notify.
 // Authentication also uses the read-only transaction, without session renewal.
-export async function dailyReview(request:Request,now=new Date()){
+export async function dailyReview(request:Request,now=new Date(), includeCreationDate=false){
  return (await getDb()).transaction(async tx=>{
   const session=await (await getAuth(false,tx as unknown as Database)).api.getSession({headers:request.headers,query:{disableRefresh:true,disableCookieCache:true}});
   if(!session||session.session.expiresAt<=now)throw new AppError(401,'יש להתחבר מחדש כדי לבדוק את המשימות');
-  return readOwnerReview(tx as unknown as Database,session.user.id,now);
+  return readOwnerReview(tx as unknown as Database,session.user.id,now,includeCreationDate);
  },{accessMode:'read only',isolationLevel:'repeatable read'});
 }
-export async function readOwnerReview(db:Database,userId:string,now:Date){
+export async function readOwnerReview(db:Database,userId:string,now:Date,includeCreationDate=false){
  const owners=await db.select({organizationId:s.workspaceSettings.organizationId}).from(s.workspaceSettings)
   .innerJoin(s.memberships,and(eq(s.memberships.organizationId,s.workspaceSettings.organizationId),eq(s.memberships.userId,userId),eq(s.memberships.active,true),or(eq(s.memberships.role,'deputy'),eq(s.memberships.editAll,true))))
   .where(eq(s.workspaceSettings.ownerId,userId));
@@ -29,7 +29,7 @@ export async function readOwnerReview(db:Database,userId:string,now:Date){
  const records:ReviewRecord[]=[];
  for(const t of tasks){
   if(['completed','cancelled'].includes(t.status))continue;
-  records.push({key:`task:${t.id}`,title:t.title,category:'task',personal:t.creatorId===userId&&t.ownerId===userId,assigneeIds:[t.ownerId],dueDate:t.dueDate,urgent:t.priority==='urgent',status:t.status,overdue:!!t.dueDate&&t.dueDate<today&&t.status!=='pending_review',blocked:t.status==='blocked',awaitingApprovalIds:t.status==='pending_review'?[t.ownerId]:[],outstandingAssigneeIds:t.status==='pending_review'?[]:[t.ownerId],shared:false,pendingExtensions:extensions.filter(e=>e.kind==='task'&&e.taskId===t.id),version:t.version});
+  records.push({key:`task:${t.id}`,...(includeCreationDate?{createdOn:localDate(t.createdAt)}:{}),title:t.title,category:'task',personal:t.creatorId===userId&&t.ownerId===userId,assigneeIds:[t.ownerId],dueDate:t.dueDate,urgent:t.priority==='urgent',status:t.status,overdue:!!t.dueDate&&t.dueDate<today&&t.status!=='pending_review',blocked:t.status==='blocked',awaitingApprovalIds:t.status==='pending_review'?[t.ownerId]:[],outstandingAssigneeIds:t.status==='pending_review'?[]:[t.ownerId],shared:false,pendingExtensions:extensions.filter(e=>e.kind==='task'&&e.taskId===t.id),version:t.version});
  }
  for(const item of items.filter(i=>i.frequency==='once')){
   for(const {occurrence:o} of occurrences.filter(r=>r.occurrence.itemId===item.id)){
@@ -38,7 +38,7 @@ export async function readOwnerReview(db:Database,userId:string,now:Date){
    const waiting=item.assigneeIds.filter(id=>!!o.reports[id]&&!o.completions[id]);
    const outstanding=item.assigneeIds.filter(id=>!o.reports[id]&&!o.completions[id]);
    const dueDate=item.hasDeadline?o.dueDate:null;
-   records.push({key:`rhythm:${item.id}:${o.id}`,title:item.title,category:item.category,personal:item.creatorId===userId&&item.assigneeIds.length===1&&item.assigneeIds[0]===userId,assigneeIds:item.assigneeIds,dueDate,urgent:item.manualUrgent||o.urgent,status:waiting.length?'pending_review':'open',overdue:!!dueDate&&dueDate<today&&outstanding.length>0&&!(shared&&waiting.length>0),blocked:false,awaitingApprovalIds:waiting,outstandingAssigneeIds:shared&&waiting.length?[]:outstanding,shared,pendingExtensions:extensions.filter(e=>e.kind==='rhythm'&&e.taskId===item.id&&e.occurrenceId===o.id),version:item.version,occurrenceVersion:o.version});
+   records.push({key:`rhythm:${item.id}:${o.id}`,...(includeCreationDate?{createdOn:localDate(item.createdAt)}:{}),title:item.title,category:item.category,personal:item.creatorId===userId&&item.assigneeIds.length===1&&item.assigneeIds[0]===userId,assigneeIds:item.assigneeIds,dueDate,urgent:item.manualUrgent||o.urgent,status:waiting.length?'pending_review':'open',overdue:!!dueDate&&dueDate<today&&outstanding.length>0&&!(shared&&waiting.length>0),blocked:false,awaitingApprovalIds:waiting,outstandingAssigneeIds:shared&&waiting.length?[]:outstanding,shared,pendingExtensions:extensions.filter(e=>e.kind==='rhythm'&&e.taskId===item.id&&e.occurrenceId===o.id),version:item.version,occurrenceVersion:o.version});
   }
  }
  return {generatedAt:now.toISOString(),today,timeZone:'Asia/Jerusalem',ownerId:userId,organizationId,readOnly:true,people,records,
@@ -46,4 +46,4 @@ export async function readOwnerReview(db:Database,userId:string,now:Date){
   history:{repeatPatternsAvailable:false,reason:'Completion history is pruned after one calendar month; assignment and date edits can replace earlier state. Do not infer repeated non-performance from this snapshot.'},
   scope:{recurringChecklistIncluded:false,notes:'Current one-off points and tasks only. Pending review is not non-completion. Shared tasks must not be attributed as individual failures. Pending extension requests are not approved extensions.'}};
 }
-type ReviewRecord={key:string;title:string;category:string;personal:boolean;assigneeIds:string[];dueDate:string|null;urgent:boolean;status:string;overdue:boolean;blocked:boolean;awaitingApprovalIds:string[];outstandingAssigneeIds:string[];shared:boolean;pendingExtensions:Array<{id:string;kind:string;taskId:string;occurrenceId:string|null;requesterId:string;originalDate:string|null;requestedDate:string}>;version:number;occurrenceVersion?:number};
+type ReviewRecord={key:string;createdOn?:string;title:string;category:string;personal:boolean;assigneeIds:string[];dueDate:string|null;urgent:boolean;status:string;overdue:boolean;blocked:boolean;awaitingApprovalIds:string[];outstandingAssigneeIds:string[];shared:boolean;pendingExtensions:Array<{id:string;kind:string;taskId:string;occurrenceId:string|null;requesterId:string;originalDate:string|null;requestedDate:string}>;version:number;occurrenceVersion?:number};
