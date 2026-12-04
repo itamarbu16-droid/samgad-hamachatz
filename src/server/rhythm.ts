@@ -173,13 +173,21 @@ export async function materialize(
   today: string,
 ) {
   for (const item of items.filter((item) => !item.archived)) {
-    const expired=new Set((await db.select().from(s.expiredTaskRecords).where(sql`${s.expiredTaskRecords.taskKey} LIKE ${item.id+':%'}`)).map(r=>r.taskKey));
-    const dates = occurrenceDates(
+    const readRows = () => db.select().from(s.rhythmOccurrences).where(eq(s.rhythmOccurrences.itemId, item.id));
+    let rows = await readRows();
+    const scheduled = new Set(rows.map(row => row.scheduledDate ?? row.dueDate));
+    const missing = occurrenceDates(
       item.startDate,
       item.frequency as Frequency,
       through,
       item.endDate,
-    ).filter(date=>!expired.has(`${item.id}:${date}`));
+    ).filter(date => !scheduled.has(date));
+    // Most refreshes find a fully materialized calendar. Only consult the
+    // expiry history and attempt inserts for dates without an occurrence.
+    const expired = missing.length
+      ? new Set((await db.select().from(s.expiredTaskRecords).where(sql`${s.expiredTaskRecords.taskKey} LIKE ${item.id+':%'}`)).map(r=>r.taskKey))
+      : new Set<string>();
+    const dates = missing.filter(date => !expired.has(`${item.id}:${date}`));
     // Bulk creation also makes concurrent calendar reads harmless.
     for (let index = 0; index < dates.length; index += 100) {
       const inserted = await db
@@ -205,10 +213,8 @@ export async function materialize(
           .values(messages.slice(offset, offset + 100))
           .onConflictDoNothing();
     }
-    const rows = await db
-      .select()
-      .from(s.rhythmOccurrences)
-      .where(eq(s.rhythmOccurrences.itemId, item.id));
+    // Re-read after inserts so we see dates concurrently created by a peer.
+    if (dates.length) rows = await readRows();
     const makeUrgent: string[] = [],
       clearUrgent: string[] = [];
     for (const row of rows) {

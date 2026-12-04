@@ -40,14 +40,14 @@ export default function TaskTools({
   showCapture?:boolean;
   onSaved: () => Promise<void>;
 }) {
+  const [modal, setModal] = useState("");
   const [month] = useState(currentMonth),
     {
       data,
       error,
       load
-    } = useRhythm(month);
-  const [modal, setModal] = useState(""),
-    [mode, setMode] = useState("task"),
+    } = useRhythm(month, dashboard || Boolean(modal && modal !== "search"));
+  const [mode, setMode] = useState("task"),
     [query, setQuery] = useState(""),
     [results, setResults] = useState<SearchResult[]>([]),
     [searched, setSearched] = useState(false),

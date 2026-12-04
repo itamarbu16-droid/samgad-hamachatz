@@ -3,10 +3,22 @@ import { apiFetch } from "@/lib/offline";
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { RhythmData } from "./task-composer";
-export function useRhythm(month: string) {
+type Reload = () => Promise<void>;
+
+// A mutation already refreshes its own view before releasing the controls.
+// Notify other views without repeating the exact same request.
+export function shouldRefreshAfterSave(event: Event | undefined, reload: Reload) {
+  return (event as CustomEvent<Reload> | undefined)?.detail !== reload;
+}
+function announceSaved(reload: Reload) {
+  window.dispatchEvent(new CustomEvent<Reload>("samgad:saved", {detail: reload}));
+}
+
+export function useRhythm(month: string, active = true) {
   const [data, setData] = useState<RhythmData | null>(null),
     [error, setError] = useState("");
   const sequence = useRef(0);
+  const initialLoad = useRef<Reload | null>(null);
   const load = useCallback(async () => {
     const seq = ++sequence.current;
     try {
@@ -23,20 +35,25 @@ export function useRhythm(month: string) {
       if (seq === sequence.current) setError(e instanceof Error ? e.message : "שגיאה בטעינה");
     }
   }, [month]);
+  useEffect(() => () => { sequence.current++; }, [load]);
   useEffect(() => {
-    void load();
-    const refresh = () => void load();
+    // Even a closed quick-add panel warms the offline snapshot once; it does
+    // not compete for each save until someone opens the panel.
+    const first = initialLoad.current !== load;
+    initialLoad.current = load;
+    if (active || first) void load();
+    if (!active) return;
+    const refresh = (event?: Event) => { if (shouldRefreshAfterSave(event, load)) void load(); };
     window.addEventListener("samgad:saved", refresh);
     const visibleRefresh=()=>{if(document.visibilityState==="visible")refresh();};
     const timer=setInterval(visibleRefresh,60000);
     document.addEventListener("visibilitychange",visibleRefresh);
     return () => {
-      sequence.current++;
       clearInterval(timer);
       document.removeEventListener("visibilitychange",visibleRefresh);
       window.removeEventListener("samgad:saved", refresh);
     };
-  }, [load]);
+  }, [active, load]);
   return {
     data,
     error,
@@ -49,7 +66,7 @@ export const currentMonth = () => new Intl.DateTimeFormat("en-CA", {
   year: "numeric",
   month: "2-digit"
 }).format(new Date());
-export function useTaskMutations(reload: () => Promise<void>) {
+export function useTaskMutations(reload: Reload) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [undo, setUndo] = useState<string[]>([]),
@@ -101,7 +118,7 @@ export function useTaskMutations(reload: () => Promise<void>) {
     } finally {
       setUndo(tokens);
       await reload();
-      window.dispatchEvent(new Event("samgad:saved"));
+      announceSaved(reload);
       setBusy(false);
     }
   }
@@ -123,7 +140,7 @@ export function useTaskMutations(reload: () => Promise<void>) {
       setError(e instanceof Error ? e.message : "לא ניתן לבטל");
     } finally {
       await reload();
-      window.dispatchEvent(new Event("samgad:saved"));
+      announceSaved(reload);
       setBusy(false);
     }
   }

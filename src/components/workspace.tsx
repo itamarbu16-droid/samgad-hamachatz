@@ -25,7 +25,7 @@ import PersonalRhythm from "./personal-rhythm";
 import ResponsibilitySummary from "./responsibility-summary";
 import TaskTools from "./task-tools";
 import {MeetingReportButton} from "./meeting-report-button";
-import {useTaskMutations} from "./use-rhythm";
+import {useTaskMutations, shouldRefreshAfterSave} from "./use-rhythm";
 import { Modal, Empty, PanelHeading } from "./workspace-primitives";
 import {
   LayoutDashboard,
@@ -260,7 +260,7 @@ function WorkspaceContent() {
     }
   },[documentUploads]);
   const taskActions=useTaskMutations(load);
-  useEffect(() => { const refresh = () => void load(); const visibleRefresh=()=>{if(document.visibilityState==="visible")refresh();}; const timer=setInterval(visibleRefresh,60000); window.addEventListener("samgad:saved", refresh); document.addEventListener("visibilitychange",visibleRefresh); return () => {clearInterval(timer);window.removeEventListener("samgad:saved", refresh);document.removeEventListener("visibilitychange",visibleRefresh);}; }, [load]);
+  useEffect(() => { const refresh = (event?: Event) => {if(shouldRefreshAfterSave(event, load)) void load();}; const visibleRefresh=()=>{if(document.visibilityState==="visible")refresh();}; const timer=setInterval(visibleRefresh,60000); window.addEventListener("samgad:saved", refresh); document.addEventListener("visibilitychange",visibleRefresh); return () => {clearInterval(timer);window.removeEventListener("samgad:saved", refresh);document.removeEventListener("visibilitychange",visibleRefresh);}; }, [load]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -598,10 +598,10 @@ function WorkspaceContent() {
           {view === "calendar" && <Schedule owner={Boolean(data.user.permissions?.manageAccess)} manager={ownerInterface}/>}
           {view === "access" && data.user.permissions?.manageAccess && <AccessSettings />}
           {guest && <div className="guest-banner">מצב צפייה בלבד · האזור האישי אינו מוצג <a href="/login">כניסה לחשבון לעריכת המשימות שלך</a></div>}
-          {view === "tasks" && !guest && ownerInterface && data.user.id === data.user.workspaceOwnerId && <MeetingReportButton key={data.user.id}/>}
+          {view === "tasks" && !guest && ownerInterface && data.user.id === data.user.workspaceOwnerId && <MeetingReportButton key={`meeting-report:${data.user.id}`}/>}
           {view === "tasks" && (
             <PersonalRhythm
-              key={data.user.id}
+              key={`assigned-rhythm:${data.user.id}`}
               userId={ownerInterface ? data.user.workspaceOwnerId || data.user.id : data.user.id}
               role={data.user.role}
               manualReminderActorId={manualReminderActorId}

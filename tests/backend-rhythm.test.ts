@@ -8,6 +8,7 @@ import { principalFor } from "../src/server/service";
 import {
   createRhythmItem,
   getRhythm,
+  materialize,
   completeRhythm,
   undoRhythm,
   saveRhythmGroup,
@@ -247,6 +248,21 @@ describe("private and assigned persisted workflows", () => {
     await expect(
       createRhythmItem(deputy, input({ emails: ["unknown@samgad.example"] })),
     ).rejects.toMatchObject({ status: 422 });
+  });
+  it("does not reinsert already materialized recurring dates on a routine refresh", async () => {
+    const item = await createRhythmItem(deputy, input({frequency:"daily",startDate:addDays(today,-2),endDate:today}));
+    const db = await getDb();
+    const before = await db.select().from(s.rhythmOccurrences).where(eq(s.rhythmOccurrences.itemId,item.id));
+    expect(before).toHaveLength(3);
+    const insert = vi.spyOn(db,"insert");
+    try {
+      await materialize(db,[item],today,today);
+      expect(insert.mock.calls.some(([table])=>table===s.rhythmOccurrences)).toBe(false);
+    } finally {
+      insert.mockRestore();
+    }
+    const after = await db.select().from(s.rhythmOccurrences).where(eq(s.rhythmOccurrences.itemId,item.id));
+    expect(after.map(row=>row.id).sort()).toEqual(before.map(row=>row.id).sort());
   });
   it("materializes separate daily occurrences once and preserves completion across months and archival", async () => {
     const item = await createRhythmItem(
