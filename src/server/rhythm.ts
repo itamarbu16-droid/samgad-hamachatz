@@ -5,7 +5,7 @@ import {expandRoleGroups,roleName} from "../lib/unit-roles";
 import {purgeCompletedTasks} from "./task-archive";
 import {queueTaskNotification} from "./notifications";
 import {getPins} from './task-pins';
-import { and, eq, inArray, sql, lt } from "drizzle-orm";
+import { and, eq, inArray, sql, lt, or } from "drizzle-orm";
 import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { ensureUnitRoleGroups } from "./unit-roles";
@@ -166,15 +166,36 @@ async function receipt<T>(
     .where(eq(s.mutationReceipts.key, key));
   return result;
 }
+const MATERIALIZE_ITEM_BATCH = 100;
+const REMINDER_LOOKUP_BATCH = 500;
+
 export async function materialize(
   db: Database | Tx,
   items: Item[],
   through: string,
   today: string,
 ) {
-  for (const item of items.filter((item) => !item.archived)) {
+  const activeItems = items.filter(item => !item.archived);
+  for (let i = 0; i < activeItems.length; i += MATERIALIZE_ITEM_BATCH)
+    await materializeBatch(db, activeItems.slice(i, i + MATERIALIZE_ITEM_BATCH), through, today);
+}
+
+async function materializeBatch(db: Database | Tx, items: Item[], through: string, today: string) {
+  const baseline = await db.select().from(s.rhythmOccurrences)
+    .where(inArray(s.rhythmOccurrences.itemId, items.map(item => item.id)));
+  const rowsByItem = new Map<string, Occurrence[]>();
+  for (const row of baseline) {
+    const rows = rowsByItem.get(row.itemId);
+    if (rows) rows.push(row);
+    else rowsByItem.set(row.itemId, [row]);
+  }
+  const reminderCutoff = addDays(today, 1);
+  const due: {item: Item; row: Occurrence}[] = [];
+  const makeUrgent: Occurrence[] = [];
+  const clearUrgent: Occurrence[] = [];
+  for (const item of items) {
     const readRows = () => db.select().from(s.rhythmOccurrences).where(eq(s.rhythmOccurrences.itemId, item.id));
-    let rows = await readRows();
+    let rows = rowsByItem.get(item.id) || [];
     const scheduled = new Set(rows.map(row => row.scheduledDate ?? row.dueDate));
     const missing = occurrenceDates(
       item.startDate,
@@ -215,70 +236,46 @@ export async function materialize(
     }
     // Re-read after inserts so we see dates concurrently created by a peer.
     if (dates.length) rows = await readRows();
-    const makeUrgent: string[] = [],
-      clearUrgent: string[] = [];
     for (const row of rows) {
-      const urgent = item.category !== "point" && rhythmUrgent(
-        item,
-        row.dueDate,
-        completed(item, row),
-        today,
-      );
-      if (urgent !== row.urgent)
-        (urgent ? makeUrgent : clearUrgent).push(row.id);
+      const done = completed(item, row);
+      const urgent = item.category !== "point" && rhythmUrgent(item, row.dueDate, done, today);
+      if (urgent !== row.urgent) (urgent ? makeUrgent : clearUrgent).push(row);
+      if (item.category !== "point" && item.hasDeadline && row.dueDate <= reminderCutoff && !done)
+        due.push({item, row});
     }
-    if (makeUrgent.length)
-      await db
-        .update(s.rhythmOccurrences)
-        .set({ urgent: true })
-        .where(inArray(s.rhythmOccurrences.id, makeUrgent));
-    if (clearUrgent.length)
-      await db
-        .update(s.rhythmOccurrences)
-        .set({ urgent: false })
-        .where(inArray(s.rhythmOccurrences.id, clearUrgent));
-    const due = (item.category === "point" || !item.hasDeadline ? [] : rows).filter(
-      (row) => row.dueDate <= addDays(today, 1) && !completed(item, row),
-    );
-    const assignments = due.length
-      ? await db
-          .select()
-          .from(s.rhythmMail)
-          .where(
-            and(
-              eq(s.rhythmMail.kind, "assigned"),
-              inArray(
-                s.rhythmMail.occurrenceId,
-                due.map((row) => row.id),
-              ),
-            ),
-          )
-      : [];
-    const sentAssignments = new Map(
-      assignments.map((message) => [
-        `${message.occurrenceId}:${message.recipientId}`,
-        message,
-      ]),
-    );
-    const reminders = due.flatMap((row) =>
-      item.assigneeIds
-        .filter((id) => {
-          if (completed(item, row, id)) return false;
-          const assignment = sentAssignments.get(`${row.id}:${id}`);
-          return assignment?.sentAt && localDate(assignment.sentAt) < today;
-        })
-        .map((recipientId) => ({
-          id: randomUUID(),
-          occurrenceId: row.id,
-          recipientId,
-          kind: "deadline",
-        })),
-    );
-    for (let index = 0; index < reminders.length; index += 100)
-      await db
-        .insert(s.rhythmMail)
-        .values(reminders.slice(index, index + 100))
-        .onConflictDoNothing();
+  }
+  // Do not overwrite urgency recalculated by an approval/due-date edit since
+  // the read. Refresh rendering itself uses the separately fetched latest rows.
+  for (const [urgent, rows] of [[true, makeUrgent], [false, clearUrgent]] as const) {
+    for (let start=0; start<rows.length; start+=MATERIALIZE_ITEM_BATCH) {
+      const versions = rows.slice(start, start+MATERIALIZE_ITEM_BATCH).map(row => and(
+        eq(s.rhythmOccurrences.id, row.id), eq(s.rhythmOccurrences.version, row.version),
+      ));
+      await db.update(s.rhythmOccurrences).set({urgent}).where(or(...versions));
+    }
+  }
+  for (let start=0; start<due.length; start+=REMINDER_LOOKUP_BATCH) {
+    const batch = due.slice(start, start + REMINDER_LOOKUP_BATCH);
+    const assignments = await db.select({
+      occurrenceId: s.rhythmMail.occurrenceId, recipientId: s.rhythmMail.recipientId, sentAt: s.rhythmMail.sentAt,
+    }).from(s.rhythmMail).where(and(
+      eq(s.rhythmMail.kind, "assigned"),
+      inArray(s.rhythmMail.occurrenceId, batch.map(({row}) => row.id)),
+    ));
+    const sentAssignments = new Map(assignments.map(message => [
+      `${message.occurrenceId}:${message.recipientId}`, message.sentAt,
+    ]));
+    const reminders = batch.flatMap(({item,row}) => item.assigneeIds.filter(id => {
+      if (completed(item, row, id)) return false;
+      const sentAt = sentAssignments.get(`${row.id}:${id}`);
+      return sentAt && localDate(sentAt) < today;
+    }).map(recipientId => ({
+      id: randomUUID(), occurrenceId: row.id, recipientId, kind: "deadline",
+    })));
+    // The mail dispatcher rechecks current completion and membership before
+    // sending; the unique index keeps overlapping refreshes idempotent.
+    for (let i=0; i<reminders.length; i+=MATERIALIZE_ITEM_BATCH)
+      await db.insert(s.rhythmMail).values(reminders.slice(i, i+MATERIALIZE_ITEM_BATCH)).onConflictDoNothing();
   }
 }
 export async function createRhythmItem(p: Principal, input: unknown) {
