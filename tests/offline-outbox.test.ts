@@ -334,3 +334,34 @@ it('recognizes a matching saved rhythm completion but does not remove a differen
  const [op]=await offlineStatus();expect(op.conflict).toBe(true);
  expect(await inspectConflict(op.id)).toMatchObject({matches:false,fields:[{server:'בוצעה · 2026-11-24',local:'בוצעה · 2026-11-25'}]});
 });
+
+it('keeps a queued recurring approval distinct until it syncs exactly once',async()=>{
+ const month='/api/rhythm?month=2026-12';
+ const report='2026-12-04T07:00:00.000Z';
+ const occurrence={id:'queued-occ',itemId:'queued-item',version:1,done:false,reports:{recipient:report},completions:{}};
+ let serverRow:typeof occurrence={...occurrence};
+ const response=()=>Response.json({items:[{id:'queued-item',creatorId:'first',assigneeIds:['recipient']}],occurrences:[serverRow]});
+ const patch=vi.fn(async (url:string,init:RequestInit)=>{
+  expect(url).toBe('/api/rhythm/occurrences/queued-occ');
+  expect(JSON.parse(String(init.body))).toMatchObject({version:1,recipientId:'recipient',done:true,review:'approve'});
+  serverRow={...serverRow,version:2,done:true,completions:{recipient:report}};
+  return Response.json({occurrence:serverRow});
+ });
+ vi.stubGlobal('fetch',vi.fn(async (url:string,init?:RequestInit)=>init?.method==='PATCH'?patch(url,init):url===month?response():Response.json(workspace)));
+ await apiFetch('/api/workspace');
+ await apiFetch(month);
+ online=false;
+ const saved=await apiFetch('/api/rhythm/occurrences/queued-occ',{method:'PATCH',body:JSON.stringify({version:1,recipientId:'recipient',done:true,review:'approve'})});
+ expect(saved.headers.get('X-Samgad-Queued')).toBe('1');
+ expect(await offlineStatus()).toHaveLength(1);
+ expect((await (await apiFetch(month)).json()).occurrences[0]).toMatchObject({approvalPendingSync:true,completions:{recipient:report}});
+ expect(patch).not.toHaveBeenCalled();
+ online=true;
+ await syncPending();
+ await syncPending();
+ expect(patch).toHaveBeenCalledOnce();
+ expect(await offlineStatus()).toHaveLength(0);
+ const confirmed=(await (await apiFetch(month)).json()).occurrences[0];
+ expect(confirmed).toMatchObject({version:2,done:true,completions:{recipient:report}});
+ expect(confirmed.approvalPendingSync).toBeUndefined();
+});

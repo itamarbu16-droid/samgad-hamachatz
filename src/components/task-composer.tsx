@@ -30,6 +30,7 @@ export type Occurrence = {
   dueDate: string;
   scheduledDate?: string | null;
   done: boolean;
+  approvalPendingSync?: boolean;
   urgent: boolean;
   version: number;
   completions: Record<string, string>;

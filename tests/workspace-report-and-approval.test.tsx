@@ -20,7 +20,7 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAl
 const buttons=(label:string,scope:ParentNode=host)=>Array.from(scope.querySelectorAll("button")).filter(el=>el.textContent?.trim()===label);
 const click=async (button:HTMLElement)=>{await act(async()=>button.click());};
 
-function fixture(approval=false) {
+function fixture(approval=false, options:{queued?:boolean; refreshGate?:Promise<void>; second?:boolean}={}) {
   let row=occurrence;
   let patches=0;
   const fetch=vi.fn(async (url:string,init?:RequestInit)=>{
@@ -30,11 +30,20 @@ function fixture(approval=false) {
       expect(JSON.parse(String(init.body))).toMatchObject({version:row.version,recipientId:"recipient",done:true,review:"approve"});
       patches++;
       row={...row,version:2,done:true,completions:{recipient:report},completedAt:report,completedBy:user.id};
+      if(options.queued) {
+        row={...row,approvalPendingSync:true};
+        return Response.json({queued:true},{headers:{"X-Samgad-Queued":"1"}});
+      }
       return Response.json({occurrence:row});
     }
     const path=url.split("?")[0];
     if(path==="/api/workspace")return Response.json({user,tasks:[],decisions:[],domains:[],users:[user],companies:[],activity:[],demo:true,today});
-    if(path==="/api/rhythm")return Response.json({today,month:"2026-12",items:approval?[item]:[],occurrences:approval?[row]:[],groups:[],people:[user,{id:"recipient",name:"אחראי לדוגמה"}]});
+    if(path==="/api/rhythm"){
+      if(patches && options.refreshGate) await options.refreshGate;
+      const occurrences=approval?[row]:[];
+      if(options.second) occurrences.push({...occurrence,id:"next-occurrence",dueDate:"2026-12-05"});
+      return Response.json({today,month:"2026-12",items:approval?[item]:[],occurrences,groups:[],people:[user,{id:"recipient",name:"אחראי לדוגמה"}]});
+    }
     if(path==="/api/deadline-requests")return Response.json([]);
     if(path==="/api/documents")return Response.json({entries:[],folders:[]});
     return Response.json({});
@@ -69,4 +78,32 @@ it("approves a recurring report and reloads the list once without skipping the d
   expect(host.querySelector(".rhythm-notice")?.textContent).toContain("השינוי נשמר");
   expect(test.fetch.mock.calls.filter(([url,init])=>url.startsWith("/api/rhythm?")&&!init?.method)).toHaveLength(1);
   expect(test.fetch.mock.calls.filter(([url])=>url==="/api/workspace")).toHaveLength(1);
+});
+
+
+it("shows a local-only recurring approval as queued rather than confirmed",async()=>{
+  const test=fixture(true,{queued:true});
+  history.replaceState({},"","/?view=tasks&tab=all");
+  await act(async()=>root.render(<Workspace/>));
+  await click(buttons("אשר")[0]);
+  expect(test.patches()).toBe(1);
+  expect(host.querySelector(".rhythm-notice")?.textContent).toContain("נשמר במכשיר ונוסף לתור הסנכרון");
+  await click(buttons("ארכיון משימות שבוצעו")[0]);
+  expect(host.textContent).toContain("אישור ממתין לסנכרון");
+});
+
+it("acknowledges a confirmed approval before a delayed refresh finishes and protects the next tap",async()=>{
+  let release!:()=>void;
+  const refreshGate=new Promise<void>(resolve=>{release=resolve;});
+  const test=fixture(true,{refreshGate,second:true});
+  history.replaceState({},"","/?view=tasks&tab=all");
+  await act(async()=>root.render(<Workspace/>));
+  expect(buttons("אשר")).toHaveLength(2);
+  await click(buttons("אשר")[0]);
+  expect(host.querySelector(".rhythm-notice")?.textContent).toContain("השינוי נשמר");
+  expect(buttons("אשר").every(btn=>btn.disabled)).toBe(true);
+  expect(test.patches()).toBe(1);
+  await act(async()=>release());
+  expect(buttons("אשר")).toHaveLength(1);
+  expect(buttons("אשר")[0].disabled).toBe(false);
 });

@@ -88,11 +88,9 @@ export function useTaskMutations(reload: Reload) {
     const j = await r.json();
     if (!r.ok) throw Error(j.error || "השינוי לא נשמר");
     requests.current.delete(key);
-    const token = j.undoToken || j.item?.undoToken || j.occurrence?.undoToken || j.task?.undoToken;
-    return {
-      value: j,
-      token: token as string | undefined
-    };
+    const queued = r.headers.get("X-Samgad-Queued") === "1" || j.queued === true;
+    const token = !queued && (j.undoToken || j.item?.undoToken || j.occurrence?.undoToken || j.task?.undoToken);
+    return {queued, token: typeof token === "string" ? token : undefined};
   }
   async function run(operations: {
     url: string;
@@ -103,17 +101,23 @@ export function useTaskMutations(reload: Reload) {
     setError("");
     setNotice("");
     const tokens: string[] = [];
-    let saved = 0;
+    let confirmed = 0;
+    let queued = 0;
+    const localStatus = () => queued === 1
+      ? "נשמר במכשיר ונוסף לתור הסנכרון"
+      : `${queued} שינויים נוספו לתור הסנכרון במכשיר`;
     try {
       for (const op of operations) {
         const result = await request(op.url, op.method, op.body);
         if (result.token) tokens.push(result.token);
-        saved++;
+        if (result.queued) queued++;
+        else confirmed++;
       }
-      setNotice(operations.length > 1 ? `${saved} פעולות נשמרו` : "השינוי נשמר");
+      if (queued) setNotice([confirmed ? `${confirmed} נשמרו בשרת` : "", localStatus()].filter(Boolean).join(" · "));
+      else setNotice(confirmed > 1 ? `${confirmed} פעולות נשמרו` : "השינוי נשמר");
       return true;
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : "השינוי לא נשמר"}${saved ? ` · ${saved} פעולות נשמרו לפני השגיאה` : ""}`);
+      setError([e instanceof Error ? e.message : "השינוי לא נשמר", confirmed ? `${confirmed} נשמרו בשרת לפני השגיאה` : "", queued ? localStatus() : ""].filter(Boolean).join(" · "));
       return false;
     } finally {
       setUndo(tokens);
