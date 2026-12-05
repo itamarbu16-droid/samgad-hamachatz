@@ -32,8 +32,21 @@ export async function calendarStatus(p:Principal){
  return {configured:calendarConfigured(),connected:Boolean(row)&&!reconnectRequired,reconnectRequired,invitees:members.filter(m=>m.id!==p.userId).map(m=>({...m,roles:groups.filter(g=>g.emails.some(email=>email.toLowerCase()===m.email.toLowerCase())).map(g=>g.name)}))};
 }
 async function tokenRequest(body:Record<string,string>){
- const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body),signal:AbortSignal.timeout(15000)});
- if(!response.ok)throw new AppError(409,'לא ניתן לאשר את החיבור ליומן. יש לחבר את Google Calendar מחדש');
+ let response:Response;
+ try{
+  response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body),signal:AbortSignal.timeout(15000)});
+ }catch{
+  throw new AppError(503,'לא ניתן להגיע ל־Google כרגע. נסה לרענן את היומן מאוחר יותר.');
+ }
+ if(!response.ok){
+  if(response.status===429||response.status>=500)throw new AppError(503,'Google Calendar אינו זמין כרגע. נסה לרענן את היומן מאוחר יותר.');
+  const error:unknown=await response.json().catch(()=>null);
+  const code=error&&typeof error==='object'&&'error' in error?error.error:undefined;
+  if(code==='invalid_grant')throw new AppError(409,body.grant_type==='refresh_token'?'Google דחה את ההרשאה השמורה ליומן. יש לחבר את Google Calendar מחדש.':'Google דחה את אישור החיבור ליומן. יש להתחיל את החיבור מחדש.');
+  if(code==='temporarily_unavailable'||code==='server_error')throw new AppError(503,'Google Calendar אינו זמין כרגע. נסה לרענן את היומן מאוחר יותר.');
+  if(code==='invalid_client'||code==='unauthorized_client'||code==='deleted_client')throw new AppError(502,'לא ניתן לאמת את הגדרות החיבור ל־Google Calendar. נדרשת בדיקה באפליקציה.');
+  throw new AppError(502,'לא ניתן לאמת את החיבור ליומן כרגע. נסה לרענן את היומן.');
+ }
  return await response.json() as {access_token:string;refresh_token?:string;expires_in:number;scope?:string};
 }
 async function accessToken(p:Principal){
