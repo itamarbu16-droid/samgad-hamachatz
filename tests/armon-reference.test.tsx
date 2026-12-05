@@ -48,3 +48,12 @@ it("provides a direct link to open the official PDF in a separate tab", async ()
     await act(async () => root.unmount());
   }
 });
+
+it("handles freely worded alternatives without accepting appended or mixed requests", () => {
+  expect(findArmonReference("היי, אשמח לדעת באיזה עמוד מתחיל פרק ההגדרות? תודה")?.page).toBe(3);
+  expect(findArmonReference("תגיד לי איפה אני מוצא את תוכן העניינים בבקשה")?.page).toBe(2);
+  expect(findArmonReference("איזו מהדורה מקושרת כאן?")?.href).toBe(armonPdf);
+  expect(findArmonReference("איפה אני מוצא את תוכן העניינים ואיך משתמשים בנשק")).toBeNull();
+  expect(findArmonReference("איפה ההגדרות? מה כתוב בעמוד 105?")).toBeNull();
+  expect(findArmonReference("איפה פותחים את ה־PDF הרשמי?")?.page).toBeUndefined();
+});

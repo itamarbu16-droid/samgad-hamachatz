@@ -518,7 +518,7 @@ export default function DocumentLibrary({
                   )}
                 </p>
                 {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
-                  ? <ArmonPdfLink />
+                  ? <><ArmonPdfLink /><ArmonReference /></>
                   : selected.body && <div className="document-body">{selected.body}</div>}
                 {selected.attachments.length === 1 && <DocumentAttachmentPreview file={selected.attachments[0]} />}
                 <div className="document-attachments">
