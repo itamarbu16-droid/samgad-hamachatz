@@ -16,7 +16,10 @@ const syntheticFolder={id:'synthetic-folder',parent:null,name:'Synthetic folder'
 const trackerFolder={id:'synthetic-tracker-folder',parent:'trackers',name:'Synthetic nested tracker folder',section:'library'};
 const entry=(id:string,title:string,creatorId:string,folderId=syntheticFolder.id)=>({id,title,creatorId,folderId,preview:'',body:'Synthetic body',documentDate:null,version:1,attachments:[],updatedAt:'2026-01-01'});
 const own=entry('own-doc','Synthetic own file','actor');
-const other=entry('other-doc','Synthetic other file','other');
+const other={...entry('other-doc','Synthetic other file','other'),attachments:[
+ {id:'part-1', filename:'אנשים א׳.pdf',byteSize:524288,contentType:'application/pdf'},
+ {id:'part-2', filename:'אנשים ב׳.pdf',byteSize:524288,contentType:'application/pdf'},
+]};
 const tracking=entry('tracker-doc','Synthetic tracker file','other','trackers');
 let cleanup:()=>Promise<void>;
 afterEach(async()=>{await cleanup?.();vi.useRealTimers();vi.clearAllMocks();});
@@ -41,7 +44,7 @@ async function setup(role:string,editAll=false){
  const hold=async(el:HTMLElement)=>act(async()=>{pointer(el,'pointerdown');await vi.advanceTimersByTimeAsync(520);pointer(el,'pointerup');attributedClick(el);});
  const dismiss=()=>act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));
  await act(async()=>root.render(<DocumentLibrary section="library" userId="actor" role={role} editAll={editAll}/>));
- return {item,button,dialog,click,hold,dismiss,pointer,attributedClick};
+ return {host,item,button,dialog,click,hold,dismiss,pointer,attributedClick};
 }
 
 it('anchors the Files-style highlight and menu beside the card, traps focus and closes on backdrop',async()=>{
@@ -172,4 +175,38 @@ it('keeps tracker-folder gestures and the tracker file’s existing actions reac
  expect(u.dialog()?.classList.contains('document-context-sheet')).toBe(true);
  expect(u.dialog()?.textContent).toContain('עריכה / שינוי שם');
  expect(u.dialog()?.textContent).toContain('שכפול לשבוע נוסף');
+});
+
+it('labels the book by its visible title and provides distinct open and download links for each part',async()=>{
+ const u=await setup('viewer');
+ await u.click(u.item(syntheticFolder.name));
+ const card=u.item(other.title);
+ expect(card.querySelector('img')?.getAttribute('alt')).toBe('');
+ expect(card.querySelector('img')?.getAttribute('src')).toBe('/brand/605-icon-192.png');
+ await u.click(card);
+ expect(u.dialog()?.getAttribute('aria-label')).toBe(other.title);
+ for(const file of other.attachments){
+  const links=[...u.dialog()!.querySelectorAll('a')];
+  const preview=links.find(link=>link.getAttribute('aria-label')===`פתיחת ${file.filename} בחלון חדש`);
+  const download=links.find(link=>link.getAttribute('aria-label')===`הורדת ${file.filename}`);
+  expect(preview?.getAttribute('href')).toBe(`/api/documents/files/${file.id}?preview=1`);
+  expect(download?.getAttribute('href')).toBe(`/api/documents/files/${file.id}`);
+  expect(download?.hasAttribute('download')).toBe(true);
+ }
+});
+
+it('searches attachment names from the library root and clears search without dropping focus',async()=>{
+ const u=await setup('viewer');
+ const input=u.host.querySelector<HTMLInputElement>('input[type=search]')!;
+ expect(input.getAttribute('aria-label')).toBe('חפשו כותרת או שם קובץ בכל הספרייה');
+ await act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'אנשים pdf');
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+ });
+ expect(u.item(other.title)).toBeDefined();
+ expect(u.item(other.title).textContent).toContain(syntheticFolder.name);
+ expect(u.host.querySelector('[role=status]')?.textContent).toContain('מסמך אחד נמצא');
+ await u.click(u.button('ניקוי החיפוש'));
+ expect(document.activeElement).toBe(input);
+ expect(u.item(other.title)).toBeUndefined();
 });

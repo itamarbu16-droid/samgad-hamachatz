@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import TrackingTables from "./tracking-tables";
 import ArmonReference, { ArmonPdfLink } from "./armon-reference";
 import { armonPdf } from "@/lib/armon-reference";
@@ -8,6 +9,7 @@ import { apiFetch } from "@/lib/offline";
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -22,6 +24,7 @@ import {
   Download,
   CalendarDays,
   ArrowRight,
+  X,
 } from "lucide-react";
 import {
   documentFolders,
@@ -34,6 +37,7 @@ import {
 import {documentUploadError,prepareDocumentFiles,validateDocumentFiles,type DocumentUploadCache} from "@/lib/document-uploads";
 import { Modal, Empty } from "./workspace-primitives";
 import styles from "./document-library.module.css";
+import { libraryTitleMatch } from "@/lib/library-title-search";
 
 type Attachment = { id: string; filename: string; byteSize: number; contentType?: string };
 const previewTypes = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -99,6 +103,10 @@ export default function DocumentLibrary({
   const requests = useRef(new Map<string, string>());
   const manager = editAll || ["deputy", "staff", "company_commander"].includes(role),
     canWrite = manager || role === "contributor";
+  const searchId = useId();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searching = query.trim().length > 0;
+  const shelf = section === "library";
   const rootName = section === "library" ? "ספרייה" : "סיכומי ישיבות וביקורות";
   const catalog = folders.filter((item) => item.section === section);
   const current = catalog.find((item) => item.id === folder);
@@ -112,15 +120,15 @@ export default function DocumentLibrary({
   const visibleFolders = catalog.filter((item) => item.parent === folder);
   const included = new Set<string>(catalog.map((item) => item.id));
   const visiblePending=pendingDocuments.filter(job=>included.has(job.draft.folderId)
-    && (query?`${job.draft.title} ${job.files.map(file=>file.name).join(' ')}`.includes(query):job.draft.folderId===folder)
+    && (searching ? libraryTitleMatch(query, [job.draft.title, ...job.files.map(file=>file.name)]) : job.draft.folderId===folder)
     && !entries.some(entry=>entry.id===job.entryId));
   const visibleEntries = entries.filter(
     (entry) =>
       included.has(entry.folderId) && entry.folderId !== "trackers" &&
-      (query
-        ? `${entry.title} ${entry.preview} ${entry.attachments.map((file) => file.filename).join(" ")}`.includes(
-            query,
-          )
+      (searching
+        ? shelf
+          ? libraryTitleMatch(query, [entry.title, ...entry.attachments.map(file=>file.filename)])
+          : `${entry.title} ${entry.preview} ${entry.attachments.map(file=>file.filename).join(" ")}`.includes(query.trim())
         : entry.folderId === folder),
   );
   const load = useCallback(async () => {
@@ -289,15 +297,20 @@ export default function DocumentLibrary({
         )}
         {manager && <button className="button secondary" onClick={()=>setCreatingFolder(true)}><Folder size={17}/>הוספת תיקייה</button>}
         </div>}
-        <label className="search-field">
-          <Search size={17} />
+        <div className={styles.search} role="search" aria-label={shelf ? "חיפוש בכל הספרייה" : "חיפוש בסיכומי ישיבות וביקורות"}>
+          <label htmlFor={searchId} className={styles.searchLabel}><Search size={20} aria-hidden="true" /></label>
           <input
-            aria-label={`חיפוש ב${rootName}`}
+            id={searchId}
+            ref={searchInput}
+            type="search"
+            aria-label={shelf ? "חפשו כותרת או שם קובץ בכל הספרייה" : `חיפוש ב${rootName}`}
             value={query}
+            maxLength={160}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="חיפוש במסמכים ובקבצים"
+            placeholder={shelf ? "חיפוש לפי כותרת או שם קובץ" : "חיפוש במסמכים ובקבצים"}
           />
-        </label>
+          {query && <button type="button" aria-label="ניקוי החיפוש" onClick={() => {setQuery("");searchInput.current?.focus();}}><X size={20} aria-hidden="true"/></button>}
+        </div>
       </div>
       {error && (
         <p className="error-banner" role="alert">
@@ -309,8 +322,8 @@ export default function DocumentLibrary({
           {notice}
         </p>
       )}
-      {!query && section === "library" && current?.parent === null && current.name === "ארמו״ן" && <><ArmonPdfLink /><ArmonReference /></>}
-      {!query && (
+      {!searching && section === "library" && current?.parent === null && current.name === "ארמו״ן" && <><ArmonPdfLink /><ArmonReference /></>}
+      {!searching && (
         <div className="document-folder-grid">
           {visibleFolders.map((item) => {
             const children = descendants(item.id,folders),
@@ -343,7 +356,7 @@ export default function DocumentLibrary({
           })}
         </div>
       )}
-      {current && !query && (
+      {current && !searching && (
         <button
           className="button secondary document-back"
           onClick={() => openFolder(current.parent)}
@@ -352,40 +365,59 @@ export default function DocumentLibrary({
           חזרה
         </button>
       )}
-      <div className="document-entry-list" aria-busy={loading}>
-        {pendingCards}
+      {searching && !loading && <p className={styles.resultSummary} role="status">
+        {visibleEntries.length === 1 ? "מסמך אחד נמצא" : `${visibleEntries.length} מסמכים נמצאו`}
+      </p>}
+      {pendingCards.length > 0 && <div className="document-entry-list">{pendingCards}</div>}
+      <div className={shelf ? styles.shelf : "document-entry-list"} aria-busy={loading}>
         {visibleEntries.map((entry) => (
-          <div className="document-entry-shell" key={entry.id}>
-          <button
-            className={"panel document-entry"+(organizer.canContextEntry(entry)?" document-context-target":"")}
-            {...organizer.entryPress(entry)}
-            onClick={() => void openEntry(entry)}
-            disabled={busy}
-          >
-            <FileText size={26} />
-            <div>
-              <strong>{entry.title}</strong>
-              {query && <small>{folderPath(entry.folderId,folders)}</small>}
-              {entry.preview && <p>{entry.preview}</p>}
-              <small>
-                {entry.documentDate
-                  ? `תאריך: ${date(entry.documentDate)}`
-                  : `עודכן: ${date(entry.updatedAt)}`}{" "}
-                · {entry.attachments.length} קבצים
-              </small>
-            </div>
-            <ChevronLeft size={18} />
-          </button>
-          {organizer.rowAction(entry)}
+          <div className={shelf ? `document-entry-shell ${styles.shelfItem}` : "document-entry-shell"} key={entry.id}>
+            <button
+              type="button"
+              className={(shelf ? styles.shelfLink : "panel document-entry")+(organizer.canContextEntry(entry)?" document-context-target":"")}
+              {...organizer.entryPress(entry)}
+              onClick={() => void openEntry(entry)}
+              disabled={busy}
+            >
+              {shelf ? <>
+                <span className={styles.coverStage} aria-hidden="true">
+                  <span className={styles.book}>
+                    <span className={styles.coverRule}/>
+                    <Image src="/brand/605-icon-192.png" width={56} height={56} alt="" unoptimized />
+                    <span className={styles.coverRule}/>
+                  </span>
+                </span>
+                <span className={styles.shelfCaption}>
+                  <strong dir="auto">{entry.title}</strong>
+                  {searching && <small dir="auto">{folderPath(entry.folderId,folders)}</small>}
+                  <small>{entry.attachments.length === 0 ? "מסמך טקסט" : entry.attachments.length === 1 ? "קובץ אחד" : `${entry.attachments.length} קבצים`}</small>
+                </span>
+              </> : <>
+                <FileText size={26} aria-hidden="true" />
+                <div>
+                  <strong>{entry.title}</strong>
+                  {searching && <small>{folderPath(entry.folderId,folders)}</small>}
+                  {entry.preview && <p>{entry.preview}</p>}
+                  <small>
+                    {entry.documentDate
+                      ? `תאריך: ${date(entry.documentDate)}`
+                      : `עודכן: ${date(entry.updatedAt)}`}{" "}
+                    · {entry.attachments.length} קבצים
+                  </small>
+                </div>
+                <ChevronLeft size={18} aria-hidden="true" />
+              </>}
+            </button>
+            {organizer.rowAction(entry)}
           </div>
         ))}
       </div>
       {!loading &&
         visibleEntries.length === 0 && visiblePending.length === 0 &&
-        (query || (current && visibleFolders.length === 0)) && (
+        (searching || (current && visibleFolders.length === 0)) && (
           <Empty>
-            {query
-              ? "לא נמצאו מסמכים התואמים לחיפוש."
+            {searching
+              ? shelf ? "לא נמצא מסמך בכותרת או בשם קובץ התואמים לחיפוש." : "לא נמצאו מסמכים התואמים לחיפוש."
               : canWrite ? `התיקייה ריקה. להוספה, לחצו על ״${section==="records"?"הוספת סיכום":"הוספת מסמך / קובץ"}״.` : "התיקייה ריקה."}
           </Empty>
         )}
@@ -510,12 +542,9 @@ export default function DocumentLibrary({
               <>
                 <p className="document-detail-meta">
                   {folderPath(selected.folderId,folders)}
-                  {selected.documentDate && (
-                    <>
-                      {" "}
-                      · <CalendarDays size={14} /> {date(selected.documentDate)}
-                    </>
-                  )}
+                  <span><CalendarDays size={14} aria-hidden="true" />{" "}
+                    {selected.documentDate ? date(selected.documentDate) : `עודכן: ${date(selected.updatedAt)}`}
+                  </span>
                 </p>
                 {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
                   ? <><ArmonPdfLink /><ArmonReference /></>
@@ -523,18 +552,17 @@ export default function DocumentLibrary({
                 {selected.attachments.length === 1 && <DocumentAttachmentPreview file={selected.attachments[0]} />}
                 <div className="document-attachments">
                   {selected.attachments.map((file) => (
-                    <a
-                      className="button secondary"
-                      key={file.id}
-                      href={`/api/documents/files/${file.id}`}
-                      download
-                    >
-                      <Download size={17} />
-                      <span>
-                        {file.filename}
-                        <small>{size(file.byteSize)}</small>
-                      </span>
-                    </a>
+                    <div key={file.id} className={styles.attachment}>
+                      {selected.attachments.length > 1 && file.contentType && previewTypes.has(file.contentType) ? (
+                        <a className={styles.attachmentTitle} href={`/api/documents/files/${encodeURIComponent(file.id)}?preview=1`} target="_blank" rel="noopener noreferrer" aria-label={`פתיחת ${file.filename} בחלון חדש`}>
+                          <FileText size={18} aria-hidden="true" />
+                          <span dir="auto">{file.filename}<small>{size(file.byteSize)}</small></span>
+                        </a>
+                      ) : <span className={styles.attachmentTitle} dir="auto">{file.filename}<small>{size(file.byteSize)}</small></span>}
+                      <a className="document-icon-action" href={`/api/documents/files/${encodeURIComponent(file.id)}`} download aria-label={`הורדת ${file.filename}`}>
+                        <Download size={18} aria-hidden="true" />
+                      </a>
+                    </div>
                   ))}
                 </div>
                 {canWrite && (manager || selected.creatorId === userId) && (
