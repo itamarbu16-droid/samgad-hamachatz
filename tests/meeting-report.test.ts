@@ -20,6 +20,15 @@ describe('meeting report',()=>{
     expect(data.totals).toEqual({late:3,open:0,approval:0});
     expect(JSON.stringify(data)).not.toMatch(/private text|Private person|פרטים נוספים/);
   });
+  it('keeps role-level summaries useful even when no titles can be included',()=>{
+    const data=report({...base,title:'unlisted task'}, {...base,title:'another unlisted task',overdue:false,assigneeIds:['b'],outstandingAssigneeIds:['b']});
+    expect(data.rows).toEqual([]);
+    expect(data.roles).toEqual([
+      {role:'סמ״פ א׳',late:1,open:0,approval:0},
+      {role:'סמ״פ ב׳',late:0,open:1,approval:0},
+    ]);
+    expect(JSON.stringify(data)).not.toMatch(/unlisted task|2026-11-30/);
+  });
   it('separates individual approval from a different assignee’s late work',()=>{
     const data=report({...base,status:'pending_review',assigneeIds:['a','b'],outstandingAssigneeIds:['a'],awaitingApprovalIds:['b']});
     expect(data.rows.map(r=>[r.action,r.roles,r.lateDays])).toEqual([['late',['סמ״פ א׳'],3],['approval',['סמ״פ ב׳'],0]]);

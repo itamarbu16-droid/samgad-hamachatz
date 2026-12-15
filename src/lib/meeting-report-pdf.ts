@@ -32,17 +32,30 @@ export async function createMeetingPdf(report:MeetingReport):Promise<Blob> {
     const jpeg=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('יצירת השקף נכשלה')),'image/jpeg',0.93));
     bitmaps.push(new Uint8Array(await jpeg.arrayBuffer()));
   }
-  start('סטטוס משימות לישיבת סגנים','תמונת מצב כללית למשימות חד־פעמיות שאינן אישיות');
-  const cards=[['late','משימות בחריגה מהתג״ב',accent],['approval','משימות ממתינות לאישור',gold],['open','משימות פתוחות ללא חריגה',fg]] as const;
+  const roles=[...report.roles].sort((a,b)=>b.late-a.late||b.approval-a.approval||a.role.localeCompare(b.role,'he'));
+  start('סטטוס משימות לישיבת סגנים','תמונת מצב לפי אחראי');
+  const cards=[['late','בחריגה מהתג״ב',accent],['approval','ממתינות לאישור',gold],['open','פתוחות ללא חריגה',fg]] as const;
   cards.forEach(([key,label,color],i)=>{
     const x=1518-488*i;
-    text(x,324,String(report.totals[key]),105,color,true);text(x,462,label,34,fg,true, 'right',445);
+    rect(x-444,277,444,147,'#1b2028');
+    text(x-28,288,String(report.totals[key]),69,color,true);
+    text(x-28,375,label,29,fg,true,'right',392);
   });
-  rect(82,557,1436,2,'#444b54');
-  text(1518,597,'פירוט לישיבה',38,fg,true);
-  text(1518,660,'הפירוט בהמשך כולל משימות שגרה שנכללו בדו״ח וסטטוס לפי אחראי.',28);
-  if(report.excluded) text(1518,713,`${report.excluded} משימות שאינן בפירוט נכללות רק בספירה הכללית.`,27,muted);
-  text(1518,768,'משימה עם כמה אחראים או כמה סטטוסים עשויה להופיע ביותר משורה אחת.',24,muted);
+  text(1518,465,'חלוקה לפי אחראי',38,fg,true);
+  if(!roles.length) text(1518,555,'אין משימות פתוחות לתצוגה',30,muted);
+  else {
+    const headings=[{s:'אחראי',x:1492},{s:'בחריגה',x:1000},{s:'פתוחות ללא חריגה',x:610},{s:'ממתינות לאישור',x:255}];
+    headings.forEach(h=>text(h.x,529,h.s,25,accent,true));
+    roles.slice(0,4).forEach((r,i)=>{
+      const y=575+i*47;
+      if(i%2===0) rect(82,y-4,1436,44,'#1b2028');
+      text(1492,y,r.role,28,fg,true);
+      text(1000,y,String(r.late),28,accent,true);
+      text(610,y,String(r.open),28);
+      text(255,y,String(r.approval),28,gold);
+    });
+    if(roles.length>4) text(1518,778,'המשך החלוקה לפי אחראי בשקף הבא',23,muted);
+  }
   await save();
 
   function tabular(headers:{s:string;x:number;align?:CanvasTextAlign}[],rows:{s:string;x:number;color?:string;align?:CanvasTextAlign;max?:number}[][]){
@@ -53,8 +66,8 @@ export async function createMeetingPdf(report:MeetingReport):Promise<Blob> {
       cells.forEach(c=>text(c.x,y,c.s,27,c.color??fg,false,c.align,c.max));
     });
   }
-  for(const page of paginate(report.roles,8)){
-    start('סטטוס לפי אחראי','פירוט משימות שגרה בלבד');
+  for(const page of paginate(roles.slice(4),8)){
+    start('סטטוס לפי אחראי','המשך החלוקה לפי אחראי');
     const headers=[{s:'אחראי',x:1492},{s:'בחריגה',x:1000},{s:'פתוחות ללא חריגה',x:610},{s:'ממתינות לאישור',x:255}];
     tabular(headers,page.map(r=>[
       {s:r.role,x:1492},{s:String(r.late),x:1000,color:accent},{s:String(r.open),x:610},{s:String(r.approval),x:255,color:gold},

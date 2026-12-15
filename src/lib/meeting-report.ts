@@ -28,6 +28,14 @@ export function buildMeetingReport(source: ReviewSource) {
   const names = new Map(source.people.map(p => [p.id, p.name.trim()]));
   const rows: MeetingRow[] = [];
   let excluded = 0;
+  const byRole = new Map<string, Record<Action,number>>();
+  function countRole(roles: string[], action: Action) {
+    for (const role of roles.length ? roles : ['ללא שיוך']) {
+      const counts = byRole.get(role) ?? {late:0,open:0,approval:0};
+      counts[action]++;
+      byRole.set(role, counts);
+    }
+  }
   const totals = {late:0, open:0, approval:0};
   for (const r of source.records) {
     if (r.personal || r.category !== 'task' || ['completed','cancelled'].includes(r.status)) continue;
@@ -36,7 +44,6 @@ export function buildMeetingReport(source: ReviewSource) {
     const outstanding = !r.shared || !pending ? r.outstandingAssigneeIds : [];
     if (pending) totals.approval++;
     if (!pending || outstanding.length) totals[r.overdue ? 'late' : 'open']++;
-    if (!routineTitles.has(title) && !routineWeek.test(title)) { excluded++; continue; }
     const due = validDue(r.dueDate);
     const created = validDue(r.createdOn??null);
     const today = validDue(source.today);
@@ -48,19 +55,19 @@ export function buildMeetingReport(source: ReviewSource) {
         return roleLabel.test(role) ? role : 'אחראי נוסף';
       }))];
     };
+    const openAction = r.overdue ? 'late' : 'open';
+    const openRoles = roles(outstanding.length ? outstanding : r.assigneeIds);
+    const approvalRoles = roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds);
+    if (!pending || outstanding.length) countRole(openRoles, openAction);
+    if (pending) countRole(approvalRoles, 'approval');
+    if (!routineTitles.has(title) && !routineWeek.test(title)) { excluded++; continue; }
     if (!pending || outstanding.length) rows.push({
-      title, roles:roles(outstanding.length ? outstanding : r.assigneeIds), due, ageDays, blocked:r.blocked,
-      lateDays:r.overdue && due ? Math.max(0, (Date.parse(source.today)-Date.parse(due))/86400000) : 0, action:r.overdue ? 'late' : 'open',
+      title, roles:openRoles, due, ageDays, blocked:r.blocked,
+      lateDays:r.overdue && due ? Math.max(0, (Date.parse(source.today)-Date.parse(due))/86400000) : 0, action:openAction,
     });
-    if (pending) rows.push({title, roles:roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds), due, ageDays, lateDays:0, action:'approval', blocked:false});
+    if (pending) rows.push({title, roles:approvalRoles, due, ageDays, lateDays:0, action:'approval', blocked:false});
   }
   rows.sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
-  const byRole = new Map<string, Record<Action,number>>();
-  for (const row of rows) for (const role of row.roles.length ? row.roles : ['ללא שיוך']) {
-    const status = byRole.get(role) ?? {late:0,open:0,approval:0};
-    status[row.action]++;
-    byRole.set(role,status);
-  }
   return {generatedAt:source.generatedAt,today:source.today,rows,excluded,totals,
     roles:[...byRole].sort(([a],[b])=>a.localeCompare(b,'he')).map(([role,s])=>({role,...s}))};
 }
