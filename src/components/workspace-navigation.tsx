@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, CheckCheck, House, LibraryBig, Menu, NotebookPen, Plus, RefreshCw, Search, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
+import { Bell, CheckCheck, House, KeyRound, LibraryBig, Menu, NotebookPen, Plus, RefreshCw, Search, ShieldCheck, UserRound, type LucideIcon } from "lucide-react";
 import { Modal } from "./workspace-primitives";
 import { PushSettings } from "./push-settings";
 import {ManualDevicePrompt} from "./manual-device-prompt";
@@ -44,9 +44,9 @@ export function WorkspaceMobileNav({ view, moreOpen, onGo, onMore }: {
   </nav>;
 }
 
-export function WorkspaceMore({ items, view, canManageAccess, onGo, onClose, onSearch, onRefresh, guest, signingOut, onAccount, manualDeviceAccount }: {
+export function WorkspaceMore({ items, view, canManageAccess, onGo, onClose, onSearch, onRefresh, guest, signingOut, onAccount, onChangePassword, manualDeviceAccount }: {
   items: readonly NavigationItem[]; view: string; canManageAccess:boolean; onGo:(view:string)=>void;
-  onClose:()=>void; onSearch:()=>void; onRefresh:()=>void; guest:boolean; signingOut:boolean; onAccount:()=>void; manualDeviceAccount?:string;
+  onClose:()=>void; onSearch:()=>void; onRefresh:()=>void; guest:boolean; signingOut:boolean; onAccount:()=>void; onChangePassword?:()=>void; manualDeviceAccount?:string;
 }) {
   return <Modal title="עוד" close={onClose} actionSheet>
     <div className="more-navigation workspace-more">
@@ -59,6 +59,7 @@ export function WorkspaceMore({ items, view, canManageAccess, onGo, onClose, onS
         <PushSettings/>
         {manualDeviceAccount&&<ManualDevicePrompt key={manualDeviceAccount} account={manualDeviceAccount} preferences/>}
         <button type="button" className="nav-item" onClick={onRefresh}><RefreshCw size={20} aria-hidden="true"/>רענון מידע</button>
+        {!guest && onChangePassword && <button type="button" className="nav-item" aria-haspopup="dialog" onClick={onChangePassword}><KeyRound size={20} aria-hidden="true"/>שינוי סיסמה</button>}
         <button type="button" className="nav-item" disabled={signingOut} onClick={onAccount}><UserRound size={20} aria-hidden="true"/>{guest?"כניסה לחשבון":signingOut?"מתנתקים…":"התנתקות"}</button>
       </section>
     </div>

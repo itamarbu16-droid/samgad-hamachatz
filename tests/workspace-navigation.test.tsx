@@ -55,3 +55,13 @@ it("keeps overflow entries, excludes duplicate primary tabs and never creates ac
  await click(button("ניהול גישה",sheet)!);
  expect(onGo).toHaveBeenCalledWith("access");
 });
+
+it("offers own password change in More only while signed in",async()=>{
+ const onChangePassword=vi.fn();
+ const menu=(guest:boolean)=><WorkspaceMore items={[]} view="dashboard" canManageAccess={false} onGo={noop} onClose={noop} onSearch={noop} onRefresh={noop} onAccount={noop} guest={guest} signingOut={false} onChangePassword={onChangePassword}/>;
+ await act(async()=>root.render(menu(false)));
+ await click(button("שינוי סיסמה")!);
+ expect(onChangePassword).toHaveBeenCalledOnce();
+ await act(async()=>root.render(menu(true)));
+ expect(button("שינוי סיסמה")).toBeUndefined();
+});

@@ -1,10 +1,16 @@
 import { getAuth } from '@/server/auth';
 import { assertEmailAccess } from '@/server/access';
 import { AppError } from '@/server/policy';
+import { appUrl } from '@/server/app-url';
 export const runtime='nodejs';
 async function handle(request:Request) {
  try {
-  if(request.method==='POST' && new URL(request.url).pathname.endsWith('/sign-in/email')) {
+  const path=new URL(request.url).pathname.replace(/\/+$/,'');
+  if(request.method==='POST' && path.endsWith('/change-password') &&
+    request.headers.get('origin')!==appUrl()) {
+   throw new AppError(403,'אפשר לשנות סיסמה רק מתוך האפליקציה');
+  }
+  if(request.method==='POST' && path.endsWith('/sign-in/email')) {
    const body=await request.clone().json().catch(()=>null);
    if(typeof body?.email==='string')await assertEmailAccess(body.email);
   }

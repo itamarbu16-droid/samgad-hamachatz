@@ -13,6 +13,7 @@ import {isPersonalTask} from "@/lib/task-snapshot";
 import CommandDashboard from "./command-dashboard";
 import DeputiesDashboard from "./deputies-dashboard";
 import AccessSettings from "./access-settings";
+import {ChangePassword} from "./change-password";
 import {TaskActions,TaskActionNotice,SwipeTaskRow} from "./task-actions";
 import {TaskFilters} from "./task-filters";
 import {Schedule} from "./schedule";
@@ -37,6 +38,7 @@ import {
   Search,
   X,
   LogOut,
+  KeyRound,
   Check,
   AlertCircle,
   RefreshCw,
@@ -507,6 +509,7 @@ function WorkspaceContent() {
               <strong>{data.user.name}</strong>
               <small>{guest?"צפייה בלבד":"מחובר למרחב העבודה"}</small>
             </span>
+            {!guest&&<button type="button" className="icon-button" aria-label="שינוי סיסמה" title="שינוי סיסמה" aria-haspopup="dialog" onClick={()=>setModal("password")}><KeyRound size={17} aria-hidden="true"/></button>}
             <button
               className="icon-button"
               type="button"
@@ -795,7 +798,7 @@ function WorkspaceContent() {
         onGo={navigatePrimary} onClose={()=>setModal("")}
         onSearch={()=>{setModal("");openSearch();}}
         onRefresh={()=>{setModal("");void load();}}
-        guest={guest} signingOut={signingOut} onAccount={()=>void openAccount()}/>}
+        guest={guest} signingOut={signingOut} onAccount={()=>void openAccount()} onChangePassword={()=>setModal("password")}/>}
       <TaskActionNotice/>
       {taskActions.error && <div className="quick-notice" role="alert">{taskActions.error}<button onClick={()=>void load()}>רענון</button></div>}
       {taskActions.notice && <div className="quick-notice" role="status">{taskActions.notice}{taskActions.undo.length>0 && <button disabled={taskActions.busy} onClick={()=>void taskActions.cancel()}>ביטול פעולה</button>}</div>}
@@ -805,7 +808,8 @@ function WorkspaceContent() {
           {notice}
         </div>
       )}
-      {modal && modal !== "navigation" && (
+      {!guest && modal==="password" && <ChangePassword onClose={()=>setModal("")} onDone={message=>{setModal("");setNotice(message);}}/>}
+      {modal && modal !== "navigation" && modal !== "password" && (
         <Modal
           title={modal === "task" ? "יצירת משימה" : "בקשה להחלטה"}
           close={() => setModal("")}
