@@ -5,6 +5,7 @@ import { getAuth } from "./auth";
 import * as s from "./schema";
 import {retireSyntheticAccess} from "./retire-synthetic-access";
 import { localDate } from "./policy";
+import { isApprovedPreviewOwner } from "../../scripts/preview-owner-policy";
 import { assertHostedPreviewSeedAllowed } from "../../scripts/preview-guard";
 
 export async function seedDemo() {
@@ -42,7 +43,11 @@ export async function refreshHostedPreviewRoles() {
     throw new Error("Role refresh requires the existing synthetic workspace");
   const users = await db.select({ id:s.user.id,email: s.user.email }).from(s.user).innerJoin(s.memberships,eq(s.memberships.userId,s.user.id)).where(and(eq(s.memberships.organizationId,"demo-org"),eq(s.memberships.active,true)));
   const explicitGrants=await db.select({userId:s.workspaceAccessGrants.userId}).from(s.workspaceAccessGrants).innerJoin(s.workspaceSettings,and(eq(s.workspaceAccessGrants.organizationId,s.workspaceSettings.organizationId),eq(s.workspaceAccessGrants.grantedBy,s.workspaceSettings.ownerId))).where(eq(s.workspaceAccessGrants.organizationId,"demo-org"));
-  if (users.some((user) => !user.email.endsWith("@samgad.example") && !explicitGrants.some(g=>g.userId===user.id)))
+  const [workspace]=await db.select({ownerId:s.workspaceSettings.ownerId})
+    .from(s.workspaceSettings).where(eq(s.workspaceSettings.organizationId,"demo-org"));
+  if (users.some((user) => !user.email.endsWith("@samgad.example") &&
+    !explicitGrants.some(g=>g.userId===user.id) &&
+    !isApprovedPreviewOwner({...user,isOwner:user.id===workspace?.ownerId})))
     throw new Error("Role refresh refuses non-synthetic accounts");
   return retireSyntheticAccess("demo-org");
 }

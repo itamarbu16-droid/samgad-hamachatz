@@ -10,6 +10,7 @@ import {
   assertRhythmPreviewMigration,
   assertFreshRhythmPreview,
 } from "./rhythm-preview-guard";
+import { isApprovedPreviewOwner } from "./preview-owner-policy";
 let stage = "configuration";
 async function main() {
   if (process.env.VERCEL_ENV !== "preview") {
@@ -62,11 +63,19 @@ async function main() {
       "SELECT count(*)::text AS count FROM auth_user WHERE email NOT LIKE '%@samgad.example'",
     );
     if (Number(accounts.rows[0].count)) {
-      // Only the workspace owner's explicit email grants may add real accounts to this preview.
-      const tracked=await client.query<{exists:boolean}>("SELECT to_regclass('public.workspace_access_grants') IS NOT NULL AS exists");
+      // Invited members still need a grant. The sole opt-in is the existing owner.
+      const tracked=await client.query<{exists:boolean}>("SELECT to_regclass('public.workspace_access_grants') IS NOT NULL AND to_regclass('public.workspace_settings') IS NOT NULL AS exists");
       if(!tracked.rows[0].exists)throw new Error("Preview migration refuses untracked non-synthetic accounts");
-      const unexpected=await client.query<{count:string}>("SELECT count(*)::text AS count FROM auth_user u JOIN memberships m ON m.user_id=u.id WHERE m.organization_id='demo-org' AND m.active=true AND u.email NOT LIKE '%@samgad.example' AND NOT EXISTS(SELECT 1 FROM workspace_access_grants g JOIN workspace_settings w ON w.organization_id=g.organization_id AND w.owner_id=g.granted_by WHERE g.user_id=u.id AND g.organization_id='demo-org')");
-      if(Number(unexpected.rows[0].count))throw new Error("Preview migration refuses untracked non-synthetic accounts");
+      const unexpected=await client.query<{id:string;email:string;isOwner:boolean}>(
+        `SELECT u.id,u.email,(w.owner_id=u.id) AS "isOwner" FROM auth_user u
+         JOIN memberships m ON m.user_id=u.id
+         LEFT JOIN workspace_settings w ON w.organization_id=m.organization_id
+         WHERE m.organization_id='demo-org' AND m.active=true
+           AND u.email NOT LIKE '%@samgad.example'
+           AND NOT EXISTS(SELECT 1 FROM workspace_access_grants g WHERE
+             g.user_id=u.id AND g.organization_id=m.organization_id AND g.granted_by=w.owner_id)`);
+      if(unexpected.rows.some(row=>!isApprovedPreviewOwner(row)))
+        throw new Error("Preview migration refuses untracked non-synthetic accounts");
     }
     stage = "schema-migration";
     await client.query(
