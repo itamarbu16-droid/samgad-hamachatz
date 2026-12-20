@@ -472,7 +472,7 @@ function WorkspaceContent() {
         <div className="workspace-label">
           <span className="workspace-avatar">מ</span>
           <span>
-            {data.demo ? "מרחב ההדגמה" : "מרחב העבודה"}
+            מרחב העבודה
             <small>תמונת מצב משותפת</small>
           </span>
           <span className="workspace-dot" />
@@ -500,7 +500,6 @@ function WorkspaceContent() {
             <ShieldCheck size={19} />
             <p>
               ניהול מנהלתי בלבד
-              {data.demo && <small>מידע סינתטי בסביבת הדגמה</small>}
             </p>
           </div>
           <div className="profile">
@@ -532,12 +531,6 @@ function WorkspaceContent() {
             <button className="icon-button" aria-label="חיפוש בכל האפליקציה" onClick={openSearch}><Search size={20}/></button>
             {data.user.permissions?.manageAccess && <button className="icon-button" aria-label="ניהול הרשאות" title="ניהול גישה לפי מייל" onClick={()=>go("access")}><ShieldCheck size={18}/></button>}
             {guest && <button className="button secondary" onClick={()=>location.href="/login"}>כניסה</button>}
-            {data.demo && (
-              <span className="demo-label">
-                <span />
-                נתוני הדגמה
-              </span>
-            )}
             <button
               className="icon-button workspace-desktop-refresh"
               aria-label="רענון מידע"
@@ -549,7 +542,7 @@ function WorkspaceContent() {
           </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
-          {view === "dashboard" && <WorkspaceHomeHeader owner={ownerInterface} today={data.today} userName={guest?undefined:data.user.name} demo={data.demo}
+          {view === "dashboard" && <WorkspaceHomeHeader owner={ownerInterface} today={data.today} userName={guest?undefined:data.user.name}
             canCapture={!guest&&["deputy","staff"].includes(data.user.role)} hasUpdates={Boolean(data.activity.length)}
             onActivity={()=>go("activity")} onSearch={openSearch} onCapture={openCapture}/>}
           {!guest&&!["viewer","admin"].includes(data.user.role)&&<ManualReminderNotice key={`${data.user.organizationId||""}:${data.user.id}`}/>}
@@ -788,7 +781,7 @@ function WorkspaceContent() {
           )}
           <footer className="page-footer">
             <ShieldCheck size={14} />
-            {data.demo ? "נתוני הדגמה סינתטיים בלבד" : "מרחב ניהול מנהלתי"}{" "}
+            מרחב ניהול מנהלתי{" "}
             <span>·</span> עודכן ב־{refreshed}
           </footer>
         </main>

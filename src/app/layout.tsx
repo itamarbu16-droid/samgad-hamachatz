@@ -6,7 +6,7 @@ import BattalionOpening from '@/components/battalion-opening';
 export const metadata: Metadata = {
   title: 'סמג״ד המחץ',
   applicationName: 'סמג״ד המחץ',
-  description: 'משימות, אחריות והחלטות במקום אחד. סביבת הדגמה עם מידע סינתטי בלבד.',
+  description: 'משימות, מעקבים, לו״ז וספרייה במרחב העבודה הגדודי.',
   appleWebApp: { capable: true, title: 'סמג״ד המחץ', statusBarStyle: 'default' },
   icons: { apple: '/brand/605-icon-180.png', icon: '/brand/605-icon-192.png' },
   robots: { index: false, follow: false },

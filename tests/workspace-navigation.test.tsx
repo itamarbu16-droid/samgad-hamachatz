@@ -16,7 +16,7 @@ const noop=()=>{};
 
 it("home has one explicit add action only for the same eligible roles and keeps global search",async()=>{
  const onCapture=vi.fn(),onSearch=vi.fn(),onActivity=vi.fn();
- const header=(owner:boolean,canCapture:boolean)=><WorkspaceHomeHeader owner={owner} today="2026-11-24" demo={false} canCapture={canCapture} hasUpdates={true} onCapture={onCapture} onSearch={onSearch} onActivity={onActivity}/>;
+ const header=(owner:boolean,canCapture:boolean)=><WorkspaceHomeHeader owner={owner} today="2026-11-24" canCapture={canCapture} hasUpdates={true} onCapture={onCapture} onSearch={onSearch} onActivity={onActivity}/>;
  await act(async()=>root.render(header(true,true)));
  expect(host.querySelector("h1")?.textContent).toBe("סמג״ד המחץ");
  await click(button("הוספה מהירה")!);

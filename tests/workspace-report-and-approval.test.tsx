@@ -107,3 +107,13 @@ it("acknowledges a confirmed approval before a delayed refresh finishes and prot
   expect(buttons("אשר")).toHaveLength(1);
   expect(buttons("אשר")[0].disabled).toBe(false);
 });
+
+it("renders neutral branding in the title, nav and footer even when the data source carries the demo flag",async()=>{
+  fixture();
+  await act(async()=>root.render(<Workspace/>));
+  expect(host.querySelector(".workspace-masthead h1")?.textContent).toBe("סמג״ד המחץ");
+  expect(host.querySelector(".workspace-label")?.textContent).toContain("מרחב העבודה");
+  expect(host.querySelector(".page-footer")?.textContent).toContain("מרחב ניהול מנהלתי");
+  expect(host.textContent).not.toMatch(/הדגמה|ניסיוני|סינתטי/);
+  expect(host.querySelector(".safe-note")?.textContent).toContain("ניהול מנהלתי בלבד");
+});

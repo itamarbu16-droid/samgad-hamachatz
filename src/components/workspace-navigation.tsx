@@ -15,8 +15,8 @@ const primaryItems = [
 const primaryViews = new Set<string>(primaryItems.map(([id]) => id));
 const formatDay = new Intl.DateTimeFormat("he-IL", { weekday:"long", day:"numeric", month:"long", timeZone:"Asia/Jerusalem" });
 
-export function WorkspaceHomeHeader({ owner, today, userName, demo, canCapture, hasUpdates, onActivity, onSearch, onCapture }: {
-  owner: boolean; today: string; userName?: string; demo: boolean; canCapture: boolean; hasUpdates: boolean;
+export function WorkspaceHomeHeader({ owner, today, userName, canCapture, hasUpdates, onActivity, onSearch, onCapture }: {
+  owner: boolean; today: string; userName?: string; canCapture: boolean; hasUpdates: boolean;
   onActivity: () => void; onSearch: () => void; onCapture: () => void;
 }) {
   const day = new Date(today + "T12:00:00Z");
@@ -25,7 +25,7 @@ export function WorkspaceHomeHeader({ owner, today, userName, demo, canCapture, 
       <span className="workspace-masthead-emblem" aria-hidden="true" />
       <div><h1>{owner ? "סמג״ד המחץ" : "סגני המחץ"}</h1>
       {!owner && userName ? <span className="workspace-home-account">{userName}</span> : Number.isFinite(day.valueOf()) && <time dateTime={today}>{formatDay.format(day)}</time>}
-      {demo && <span className="workspace-demo"> · הדגמה</span>}</div>
+      </div>
     </div>
     <div className="workspace-masthead-tools">
       <button type="button" className="icon-button" aria-label="חיפוש בכל האפליקציה" onClick={onSearch}><Search size={20} aria-hidden="true" /></button>
