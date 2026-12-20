@@ -1,4 +1,4 @@
-import {DOCUMENT_CHUNK_BYTES,INLINE_DOCUMENT_BYTES,MAX_DOCUMENT_BYTES,MAX_DOCUMENT_TOTAL_BYTES} from './document-folders';
+import {DOCUMENT_CHUNK_BYTES,INLINE_DOCUMENT_BYTES,MAX_DOCUMENT_BYTES,MAX_DOCUMENT_TOTAL_BYTES,MAX_DOCUMENT_TOTAL_MIB} from './document-folders';
 export const DOCUMENT_REQUEST_TIMEOUT_MS = 90_000;
 export function documentUploadError(error:unknown):string {
  const name=error instanceof Error?error.name:'';
@@ -20,8 +20,8 @@ async function post(url:string,body:object){
 }
 export function validateDocumentFiles(files:Pick<File,'size'>[]){
  if(files.length>5)throw Error('ניתן להוסיף עד 5 קבצים בכל שמירה');
- if(files.some(f=>!f.size||f.size>MAX_DOCUMENT_BYTES))throw Error('כל קובץ צריך להיות בגודל של עד 25 מ״ב');
- if(files.reduce((n,f)=>n+f.size,0)>MAX_DOCUMENT_TOTAL_BYTES)throw Error('אפשר להעלות עד 100 מ״ב בכל שמירה');
+ if(files.some(f=>!f.size||f.size>MAX_DOCUMENT_BYTES))throw Error(`כל קובץ צריך להיות בגודל של עד ${MAX_DOCUMENT_TOTAL_MIB} מ״ב`);
+ if(files.reduce((n,f)=>n+f.size,0)>MAX_DOCUMENT_TOTAL_BYTES)throw Error(`אפשר להעלות עד ${MAX_DOCUMENT_TOTAL_MIB} מ״ב בכל שמירה`);
 }
 export async function prepareDocumentFiles(files:File[],cache:DocumentUploadCache,progress:(message:string)=>void,options:UploadOptions={}){
  validateDocumentFiles(files);

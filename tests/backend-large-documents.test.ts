@@ -67,9 +67,9 @@ it('adds staged files during document editing while preserving existing attachme
  expect((await getDocument(owner,entry.id)).attachments).toHaveLength(1);
 });
 it('validates per-file and total selection limits consistently on the client',()=>{
- expect(()=>validateDocumentFiles([{size:25*1024*1024}])).not.toThrow();
- expect(()=>validateDocumentFiles([{size:MAX_DOCUMENT_BYTES+1}])).toThrow('25');
- expect(()=>validateDocumentFiles(Array.from({length:5},()=>({size:MAX_DOCUMENT_BYTES})))).toThrow('100');
+ expect(()=>validateDocumentFiles([{size:100*1024*1024}])).not.toThrow();
+ expect(()=>validateDocumentFiles([{size:MAX_DOCUMENT_BYTES+1}])).toThrow('כל קובץ');
+ expect(()=>validateDocumentFiles([{size:MAX_DOCUMENT_BYTES},{size:1}])).toThrow('בכל שמירה');
 });
 it('saves a 2.7 MiB JPEG in meeting summaries and deduplicates a lost-response retry',async()=>{
  const bytes=Buffer.alloc(Math.floor(2.7*1024*1024),37),id=randomUUID();
@@ -103,3 +103,21 @@ it('preserves final bytes with simultaneous scoped chunk writes',async()=>{
  const detail=await getDocument(owner,entry.id);
  expect((await downloadDocument(owner,detail.attachments[0].id)).bytes.equals(bytes)).toBe(true);
 });
+it('saves and downloads a full 100 MiB file through all 100 bounded chunks',async()=>{
+ const id=randomUUID(), byteSize=100*1024*1024;
+ const file={id,filename:'max-size-fixture.pdf',byteSize};
+ const {chunkBytes}=await beginDocumentUpload(owner,file);
+ const raw=Buffer.alloc(chunkBytes,65);
+ const expected=(index:number)=>{
+  raw.writeUInt32BE(index);return raw.toString('base64');
+ };
+ for(let index=0;index<100;index++)await putDocumentChunk(owner,{uploadId:id,index,contentBase64:expected(index)});
+ await expect(putDocumentChunk(owner,{uploadId:id,index:100,contentBase64:'YQ=='})).rejects.toThrow();
+ expect((await beginDocumentUpload(owner,file)).received).toHaveLength(100);
+ const entry=await createDocument(owner,input(id));
+ const detail=await getDocument(owner,entry.id);
+ expect(detail.attachments[0].byteSize).toBe(byteSize);
+ const download=await downloadDocument(owner,detail.attachments[0].id);
+ expect(download.bytes.length).toBe(byteSize);
+ for(let index=0;index<100;index++)expect(download.bytes.subarray(index*chunkBytes,(index+1)*chunkBytes).toString('base64')).toBe(expected(index));
+},120000);

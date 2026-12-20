@@ -33,7 +33,7 @@ export async function beginDocumentUpload(p:Principal,input:unknown){
 }
 export async function putDocumentChunk(p:Principal,input:unknown){
  assertWrite(p);
- const data=z.object({uploadId:z.string().uuid(),index:z.number().int().min(0).max(24),contentBase64:z.string().min(4).max(Math.ceil(DOCUMENT_CHUNK_BYTES/3)*4).regex(/^[A-Za-z0-9+/]*={0,2}$/)}).strict().parse(input);
+ const data=z.object({uploadId:z.string().uuid(),index:z.number().int().min(0).max(Math.ceil(MAX_DOCUMENT_BYTES/DOCUMENT_CHUNK_BYTES)-1),contentBase64:z.string().min(4).max(Math.ceil(DOCUMENT_CHUNK_BYTES/3)*4).regex(/^[A-Za-z0-9+/]*={0,2}$/)}).strict().parse(input);
  const bytes=Buffer.from(data.contentBase64,'base64');
  if(bytes.toString('base64')!==data.contentBase64)throw new AppError(422,'חלק הקובץ אינו תקין');
  const db=await getDb();return db.transaction(async tx=>{

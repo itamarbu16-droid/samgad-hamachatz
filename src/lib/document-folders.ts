@@ -79,8 +79,9 @@ export const documentFolders = [
   },
 ] as const;
 export type DocumentSection = "library" | "records";
-export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
-export const MAX_DOCUMENT_TOTAL_BYTES = 100 * 1024 * 1024;
+export const MAX_DOCUMENT_TOTAL_MIB = 100;
+export const MAX_DOCUMENT_TOTAL_BYTES = MAX_DOCUMENT_TOTAL_MIB * 1024 * 1024;
+export const MAX_DOCUMENT_BYTES = MAX_DOCUMENT_TOTAL_BYTES;
 export const INLINE_DOCUMENT_BYTES = 256 * 1024;
 export const DOCUMENT_CHUNK_BYTES = 1024 * 1024;
 export const documentExtensions = {

@@ -26,7 +26,7 @@ import {
   ArrowRight,
   X,
 } from "lucide-react";
-import {
+import {MAX_DOCUMENT_TOTAL_MIB,
   documentFolders,
   descendants,
   folderPath,
@@ -516,7 +516,7 @@ export default function DocumentLibrary({
                   }}
                 />
                 <small>
-                  {!selected?.attachments.length && "בלי קובץ? אפשר להוסיף טקסט במקום. "}עד 5 קבצים, עד 25 מ״ב לקובץ ועד 100 מ״ב בסך הכול.
+                  {!selected?.attachments.length && "בלי קובץ? אפשר להוסיף טקסט במקום. "}עד 5 קבצים ועד {MAX_DOCUMENT_TOTAL_MIB} מ״ב בסך הכול, גם בקובץ אחד.
                 </small>
               </label>
               {files.map((file) => (
