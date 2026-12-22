@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {PDFDocumentProxy, PDFPageProxy} from "pdfjs-dist";
-import {fetchPdfRange, PDF_RANGE_BYTES, PDF_READ_CHUNK_BYTES} from "@/lib/pdf-range-client";
+import {createPdfRangeLoader, PDF_RANGE_BYTES, PDF_READ_CHUNK_BYTES} from "@/lib/pdf-range-client";
 const assets="/pdfjs-5.7.284/";
 export function PdfReader({source,filename}:{source:string;filename:string}){
  const [document,setDocument]=useState<PDFDocumentProxy|null>(null);
@@ -22,6 +22,7 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
  useEffect(()=>{
    let cancelled=false,failed=false;
    const controller=new AbortController();
+   const loadRange=createPdfRangeLoader(controller.signal);
    let task:ReturnType<typeof import("pdfjs-dist")["getDocument"]>|undefined;
    const fail=()=>{
      if(cancelled||failed)return;
@@ -35,7 +36,7 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
    const markProgress=()=>{if(!loadedDocument&&!cancelled&&!failed){clearTimeout(loadingTimeout);loadingTimeout=setTimeout(fail,45_000);}};
    void (async()=>{
      try{
-       const [pdf,initial]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"),fetchPdfRange(source,0,PDF_READ_CHUNK_BYTES,controller.signal)]);
+       const [pdf,initial]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"),loadRange(source,0,PDF_READ_CHUNK_BYTES)]);
        if(cancelled||failed)return;
        markProgress();
        pdf.GlobalWorkerOptions.workerSrc=assets+"pdf.worker.min.mjs";
@@ -46,7 +47,7 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
              try{
                const bytes=new Uint8Array(end-begin);
                for(let offset=begin;offset<end;offset+=PDF_RANGE_BYTES){
-                 const {data}=await fetchPdfRange(source,offset,Math.min(end,offset+PDF_RANGE_BYTES),controller.signal,length);
+                 const {data}=await loadRange(source,offset,Math.min(end,offset+PDF_RANGE_BYTES),length);
                  if(cancelled||failed)return;
                  markProgress();bytes.set(data,offset-begin);
                }
