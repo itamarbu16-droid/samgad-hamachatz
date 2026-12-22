@@ -6,6 +6,7 @@ import Workspace from "@/components/workspace";
 import type {Item, Occurrence} from "@/components/task-composer";
 
 vi.mock("@/lib/offline",()=>({apiFetch:(...args:Parameters<typeof fetch>)=>fetch(...args),clearOffline:()=>Promise.resolve(),offlineStatus:async()=>[]}));
+vi.mock("@/lib/manual-device-client",()=>({getManualDeviceState:async()=>({state:"ready",context:"synthetic"}),enableManualDevice:vi.fn(),disableManualDevice:vi.fn()}));
 vi.mock("@/components/push-settings",()=>({PushAutoRestore:()=>null,PushSettings:()=>null}));
 
 Object.assign(globalThis,{React,IS_REACT_ACT_ENVIRONMENT:true});
@@ -116,4 +117,16 @@ it("renders neutral branding in the title, nav and footer even when the data sou
   expect(host.querySelector(".page-footer")?.textContent).toContain("מרחב ניהול מנהלתי");
   expect(host.textContent).not.toMatch(/הדגמה|ניסיוני|סינתטי/);
   expect(host.querySelector(".safe-note")?.textContent).toContain("ניהול מנהלתי בלבד");
+});
+
+it("keeps exactly one manual reminder prompt through repeated Home, Tasks and Library navigation",async()=>{
+ fixture();history.replaceState({},"","/");
+ await act(async()=>root.render(<Workspace/>));
+ const count=()=>host.querySelectorAll('[aria-label="תזכורות ידניות במכשיר"]').length;
+ expect(count()).toBe(1);
+ for(let i=0;i<4;i++){
+   for(const label of ["משימות","ספרייה","ראשי"]){
+     await click(buttons(label,host.querySelector(".mobile-nav")!)[0]);expect(count()).toBe(1);
+   }
+ }
 });

@@ -51,3 +51,16 @@ it('shows local cleanup progress and explains when a queue change prevents safe 
   expect(host.querySelector('[role=alert]')?.textContent).toContain('שום שינוי לא נמחק');
  }finally{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();}
 });
+
+it('clears an old storage warning after the actual storage status recovers',async()=>{
+ const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+ vi.mocked(offlineStatus).mockRejectedValue(Error('temporary storage'));
+ vi.mocked(syncPending).mockResolvedValue(undefined);
+ try{
+  await act(async()=>root.render(h(OfflineStatus)));
+  expect(host.textContent).toContain('האחסון המקומי אינו זמין');
+  vi.mocked(offlineStatus).mockResolvedValue([]);
+  await act(async()=>window.dispatchEvent(new Event('samgad:offline')));
+  expect(host.querySelector('aside')).toBeNull();
+ }finally{await act(async()=>root.unmount());host.remove();}
+});

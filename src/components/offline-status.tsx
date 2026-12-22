@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useState } from 'react';
 import { discardBlocked, discardPending, inspectConflict, offlineStatus, retryReviewedConflict, syncPending, type ConflictReview, type Pending } from '@/lib/offline';
+const storageUnavailable="האחסון המקומי אינו זמין בדפדפן הזה";
 export default function OfflineStatus() {
   const [online, setOnline] = useState(true), [pending, setPending] = useState<(Pending & { blocked: boolean })[]>([]), [error, setError] = useState(''), [ready, setReady] = useState(false), [busy, setBusy] = useState<'' | 'sync' | 'cleanup' | 'review'>(''), [expanded, setExpanded] = useState(false);
   const [review, setReview] = useState<ConflictReview | null>(null);
   useEffect(() => {
     let mounted = true;
     let stopWorker = () => {};
-    const update = () => { setOnline(navigator.onLine); void offlineStatus().then(q => { if (mounted) { setPending(q); if (!q.length) setExpanded(false); } }).catch(() => setError('האחסון המקומי אינו זמין בדפדפן הזה')); };
+    const update = () => { setOnline(navigator.onLine); void offlineStatus().then(q => { if (mounted) { setPending(q); if (!q.length) setExpanded(false); setError(previous=>previous===storageUnavailable?'':previous); } }).catch(() => {if(mounted)setError(storageUnavailable);}); };
     const sync = () => { update(); void syncPending().catch(() => setError('הסנכרון לא הושלם. יש לנסות שוב')); };
     update();
     if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {

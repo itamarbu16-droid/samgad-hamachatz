@@ -298,6 +298,29 @@ export async function updateDocument(p: Principal, id: string, input: unknown) {
     return entry;
   });
 }
+// Metadata and bounded byte reads are scoped identically to a normal download.
+// Base64 groups contain three bytes; round to group boundaries before decoding.
+export async function getDocumentFileMetadata(p:Principal,attachmentId:string){
+ const [file]=await (await getDb()).select({filename:s.documentAttachments.filename,contentType:s.documentAttachments.contentType,byteSize:s.documentAttachments.byteSize})
+ .from(s.documentAttachments).innerJoin(s.documentEntries,eq(s.documentEntries.id,s.documentAttachments.entryId))
+ .where(and(documentScope(p),eq(s.documentEntries.archived,false),eq(s.documentAttachments.id,attachmentId)));
+ if(!file)throw new AppError(404,"הקובץ אינו זמין לך");
+ return file;
+}
+export async function readDocumentBytes(p:Principal,attachmentId:string,start:number,endExclusive:number){
+ if(!Number.isSafeInteger(start)||!Number.isSafeInteger(endExclusive)||start<0||endExclusive<=start||endExclusive-start>1024*1024)throw new AppError(416,"טווח הקובץ אינו תקין");
+ const groupStart=Math.floor(start/3),groupEnd=Math.ceil(endExclusive/3);
+ const [file]=await (await getDb()).select({encoded:sql<string>`substring(${s.documentAttachments.contentBase64}, ${groupStart*4+1}::integer, ${(groupEnd-groupStart)*4}::integer)`,byteSize:s.documentAttachments.byteSize})
+ .from(s.documentAttachments).innerJoin(s.documentEntries,eq(s.documentEntries.id,s.documentAttachments.entryId))
+ .where(and(documentScope(p),eq(s.documentEntries.archived,false),eq(s.documentAttachments.id,attachmentId)));
+ if(!file)throw new AppError(404,"הקובץ אינו זמין לך");
+ if(endExclusive>file.byteSize)throw new AppError(416,"טווח הקובץ אינו תקין");
+ const offset=start-groupStart*3;
+ const bytes=Buffer.from(file.encoded,"base64").subarray(offset,offset+endExclusive-start);
+ if(bytes.length!==endExclusive-start)throw new AppError(503,"לא ניתן לקרוא את הקובץ");
+ return bytes;
+}
+
 export async function downloadDocument(p: Principal, attachmentId: string) {
   const db = await getDb();
   const [file] = await db

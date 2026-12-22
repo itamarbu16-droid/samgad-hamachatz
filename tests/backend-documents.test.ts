@@ -11,7 +11,7 @@ import {
   getDocuments,
   getDocument,
   updateDocument,
-  downloadDocument,
+  downloadDocument,getDocumentFileMetadata,readDocumentBytes,
 } from "../src/server/documents";
 import { getRhythm, createRhythmItem } from "../src/server/rhythm";
 import { unitRoles, isPersonalItem } from "../src/lib/unit-roles";
@@ -95,6 +95,19 @@ describe("library and summary documents", () => {
     await expect(
       getDocument({ ...deputy, role: "admin" }, entry.id),
     ).rejects.toMatchObject({ status: 404 });
+  });
+  it("reads bounded byte slices across base64 boundaries with the same tenant guard",async()=>{
+    const bytes=Buffer.from("synthetic PDF bytes for range tests");
+    const entry=await createDocument(deputy,input({attachments:[{filename:"sample.pdf",contentBase64:bytes.toString("base64")}]}));
+    const detail=await getDocument(deputy,entry.id),id=detail.attachments[0].id;
+    expect(await getDocumentFileMetadata(viewer,id)).toMatchObject({byteSize:bytes.length,contentType:"application/pdf"});
+    for(const [start,end] of [[0,1],[1,4],[2,9],[5,bytes.length-1],[bytes.length-2,bytes.length]]) {
+      expect(await readDocumentBytes(viewer,id,start,end)).toEqual(bytes.subarray(start,end));
+    }
+    const alien={...deputy,organizationId:"unrelated"};
+    await expect(getDocumentFileMetadata(alien,id)).rejects.toMatchObject({status:404});
+    await expect(readDocumentBytes(alien,id,1,4)).rejects.toMatchObject({status:404});
+    await expect(readDocumentBytes(viewer,id,0,1024*1024+1)).rejects.toMatchObject({status:416});
   });
   it("supports text-only and file-only summaries; deduplicates create retries and protects edits", async () => {
     const body = input({

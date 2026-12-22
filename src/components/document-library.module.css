@@ -179,3 +179,12 @@
 @media (forced-colors: active) {
   .shelfLink:focus-visible, .search:focus-within { outline-color: Highlight; }
 }
+button.attachmentTitle {
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  padding: 0;
+}
+button.attachmentTitle[aria-pressed="true"] { color: var(--teal); }

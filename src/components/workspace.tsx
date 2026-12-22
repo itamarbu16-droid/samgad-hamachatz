@@ -546,7 +546,7 @@ function WorkspaceContent() {
             canCapture={!guest&&["deputy","staff"].includes(data.user.role)} hasUpdates={Boolean(data.activity.length)}
             onActivity={()=>go("activity")} onSearch={openSearch} onCapture={openCapture}/>}
           {!guest&&!["viewer","admin"].includes(data.user.role)&&<ManualReminderNotice key={`${data.user.organizationId||""}:${data.user.id}`}/>}
-          {manualDeviceAccount&&<ManualDevicePrompt key={manualDeviceAccount} account={manualDeviceAccount}/>}
+          {manualDeviceAccount&&<ManualDevicePrompt key={"manual-device:"+manualDeviceAccount} account={manualDeviceAccount}/>}
           <DocumentUploadStatus/>
           <DeadlineRequests manager={ownerInterface}/>
           <TaskTools key={data.user.id} userId={data.user.workspaceOwnerId || data.user.id} role={data.user.role} personalAllowed={Boolean(data.user.permissions?.manageAccess)} tasks={data.tasks} dashboard={false} showCapture={false} onSaved={load} />
@@ -575,7 +575,7 @@ function WorkspaceContent() {
             <button type="button" onClick={()=>{setSignOutError("");document.getElementById("main-content")?.focus({preventScroll:true});}} aria-label="סגירת שגיאת התנתקות"><X size={16} aria-hidden="true"/></button>
           </div>}
           {view==='dashboard'&&!guest&&!['admin','viewer'].includes(data.user.role)&&!hiddenDueReminders.has(dueReminderAccount)&&<OpenDueReminder
-            key={dueReminderAccount} onDismiss={()=>setHiddenDueReminders(previous=>new Set([...previous,dueReminderAccount]))}
+            key={"due-reminder:"+dueReminderAccount} onDismiss={()=>setHiddenDueReminders(previous=>new Set([...previous,dueReminderAccount]))}
             userId={data.user.id} today={data.today} tasks={data.tasks} rhythm={data.rhythmDueReminder||[]}/>}
           {view === "personal" && canOpenPersonal && (
             <PersonalRhythm

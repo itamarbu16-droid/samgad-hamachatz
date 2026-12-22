@@ -1,6 +1,7 @@
 "use client";
 import Image from "next/image";
 import TrackingTables from "./tracking-tables";
+import {PdfReader} from "./pdf-reader";
 import ArmonReference, { ArmonPdfLink } from "./armon-reference";
 import { armonPdf } from "@/lib/armon-reference";
 import {DocumentUploadJob,useDocumentUpload} from "./document-upload-provider";
@@ -46,9 +47,9 @@ export function DocumentAttachmentPreview({file}: {file: Attachment}) {
   const source = `/api/documents/files/${encodeURIComponent(file.id)}?preview=1`;
   return <section aria-label={`תצוגה מקדימה: ${file.filename}`} style={{width:"100%",marginBlock:16}}>
     {file.contentType === "application/pdf"
-      ? <iframe src={source} title={file.filename} style={{width:"100%",height:"65vh",border:0}} />
+      ? <PdfReader key={file.id} source={source} filename={file.filename} />
       : <img src={source} alt={file.filename} style={{display:"block",maxWidth:"100%",maxHeight:"65vh",objectFit:"contain",marginInline:"auto"}} />}
-    <a className="button secondary" href={source} target="_blank" rel="noopener noreferrer">פתיחה במסך מלא</a>
+    <a className="button secondary" href={source} target="_blank" rel="noopener noreferrer">פתיחה בחלון נפרד</a>
     <small>אם התצוגה אינה זמינה במכשיר, ניתן לפתוח במסך מלא או להוריד את הקובץ.</small>
   </section>;
 }
@@ -95,6 +96,8 @@ export default function DocumentLibrary({
     [editing, setEditing] = useState(false),
     [creating, setCreating] = useState(false),
     [files, setFiles] = useState<File[]>([]);
+  const [previewAttachmentId,setPreviewAttachmentId]=useState<string|null>(null);
+  const previewFile=selected?.attachments.find(file=>file.id===previewAttachmentId&&file.contentType&&previewTypes.has(file.contentType))??selected?.attachments.find(file=>file.contentType&&previewTypes.has(file.contentType));
   const uploadCache=useRef<DocumentUploadCache>(new Map());
   const [uploadProgress,setUploadProgress]=useState("");
   const [trackingVersion,setTrackingVersion]=useState(0);
@@ -181,7 +184,7 @@ export default function DocumentLibrary({
       });
       const value = await response.json();
       if (!response.ok) throw new Error(value.error || "המסמך אינו זמין");
-      setSelected(value.entry);
+      setSelected(value.entry);setPreviewAttachmentId(null);
       setEditing(edit);
       setFiles([]);
     } catch (error) {
@@ -549,15 +552,15 @@ export default function DocumentLibrary({
                 {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
                   ? <><ArmonPdfLink /><ArmonReference /></>
                   : selected.body && <div className="document-body">{selected.body}</div>}
-                {selected.attachments.length === 1 && <DocumentAttachmentPreview file={selected.attachments[0]} />}
+                
                 <div className="document-attachments">
                   {selected.attachments.map((file) => (
                     <div key={file.id} className={styles.attachment}>
                       {selected.attachments.length > 1 && file.contentType && previewTypes.has(file.contentType) ? (
-                        <a className={styles.attachmentTitle} href={`/api/documents/files/${encodeURIComponent(file.id)}?preview=1`} target="_blank" rel="noopener noreferrer" aria-label={`פתיחת ${file.filename} בחלון חדש`}>
+                        <button type="button" className={styles.attachmentTitle} onClick={()=>setPreviewAttachmentId(file.id)} aria-label={`פתיחת ${file.filename} בתוך האפליקציה`} aria-pressed={previewFile?.id===file.id}>
                           <FileText size={18} aria-hidden="true" />
                           <span dir="auto">{file.filename}<small>{size(file.byteSize)}</small></span>
-                        </a>
+                        </button>
                       ) : <span className={styles.attachmentTitle} dir="auto">{file.filename}<small>{size(file.byteSize)}</small></span>}
                       <a className="document-icon-action" href={`/api/documents/files/${encodeURIComponent(file.id)}`} download aria-label={`הורדת ${file.filename}`}>
                         <Download size={18} aria-hidden="true" />
@@ -565,6 +568,7 @@ export default function DocumentLibrary({
                     </div>
                   ))}
                 </div>
+                {previewFile && <DocumentAttachmentPreview key={previewFile.id} file={previewFile} />}
                 {canWrite && (manager || selected.creatorId === userId) && (
                   <div className="modal-actions">
                     <button className="button secondary" onClick={()=>organizer.showActions(selected)}>פעולות נוספות · העברה / מחיקה</button>
