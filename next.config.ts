@@ -1,4 +1,6 @@
 import type { NextConfig } from 'next';
+// Vercel invokes next build directly, so asset setup must also run here.
+import './scripts/prepare-pdf-viewer.mjs';
 const config: NextConfig = {
   serverExternalPackages: ['@electric-sql/pglite', 'pg'],
   outputFileTracingExcludes: { '/*': ['.env*', '.data/**/*', 'test-results/**/*', 'playwright-report/**/*'] },
