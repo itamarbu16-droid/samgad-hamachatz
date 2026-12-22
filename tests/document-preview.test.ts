@@ -38,7 +38,7 @@ it('does not bypass document access denial for preview',async()=>{
 it('renders the in-app PDF reader instead of a native iframe with a fallback',()=>{
  const html=renderToStaticMarkup(createElement(DocumentAttachmentPreview,{file:{id:'scan',filename:'סריקה.pdf',byteSize:50,contentType:'application/pdf'}}));
  expect(html).not.toContain('<iframe');expect(html).toContain('קורא PDF: סריקה.pdf');
- expect(html).toContain('/api/documents/files/scan?preview=1');expect(html).toContain('פתיחה בחלון נפרד');
+ expect(html).toContain('טוען את המסמך');expect(html).not.toContain('פתיחה בחלון נפרד');
  expect(html).not.toContain('https://');
 });
 it('renders scanned images and does not embed unsupported files',()=>{

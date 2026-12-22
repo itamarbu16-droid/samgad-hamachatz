@@ -7,6 +7,7 @@ import {documentFolders} from '../src/lib/document-folders';
 
 const mock=vi.hoisted(()=>({api:vi.fn(),pending:[],store:{acknowledge:vi.fn()}}));
 vi.mock('@/lib/offline',()=>({apiFetch:mock.api}));
+vi.mock('../src/components/pdf-reader',()=>({PdfReader:({source,filename}:{source:string;filename:string})=><div data-pdf-source={source}>{filename}</div>}));
 vi.mock('../src/components/document-upload-provider',()=>({
  DocumentUploadJob:()=>null,
  useDocumentUpload:()=>({store:mock.store,pendingDocuments:mock.pending}),
@@ -177,7 +178,7 @@ it('keeps tracker-folder gestures and the tracker file’s existing actions reac
  expect(u.dialog()?.textContent).toContain('שכפול לשבוע נוסף');
 });
 
-it('labels the book by its visible title and provides distinct open and download links for each part',async()=>{
+it('opens the book in-app and switches between PDF parts with separate download controls',async()=>{
  const u=await setup('viewer');
  await u.click(u.item(syntheticFolder.name));
  const card=u.item(other.title);
@@ -185,14 +186,26 @@ it('labels the book by its visible title and provides distinct open and download
  expect(card.querySelector('img')?.getAttribute('src')).toBe('/brand/605-icon-192.png');
  await u.click(card);
  expect(u.dialog()?.getAttribute('aria-label')).toBe(other.title);
+ const shown=()=>u.dialog()!.querySelector('[data-pdf-source]')?.getAttribute('data-pdf-source');
+ expect(shown()).toBe('/api/documents/files/part-1?preview=1');
  for(const file of other.attachments){
-  const links=[...u.dialog()!.querySelectorAll('a')];
-  const preview=links.find(link=>link.getAttribute('aria-label')===`פתיחת ${file.filename} בחלון חדש`);
-  const download=links.find(link=>link.getAttribute('aria-label')===`הורדת ${file.filename}`);
-  expect(preview?.getAttribute('href')).toBe(`/api/documents/files/${file.id}?preview=1`);
+  await u.click(u.button(`פתיחת ${file.filename} בתוך האפליקציה`));
+  expect(shown()).toBe(`/api/documents/files/${file.id}?preview=1`);
+  const download=[...u.dialog()!.querySelectorAll('a')].find(link=>link.getAttribute('aria-label')===`הורדת ${file.filename}`);
   expect(download?.getAttribute('href')).toBe(`/api/documents/files/${file.id}`);
   expect(download?.hasAttribute('download')).toBe(true);
  }
+});
+it('shows the PDF immediately even while fetching details, and ignores a late response after closing',async()=>{
+ const u=await setup('viewer');await u.click(u.item(syntheticFolder.name));
+ let finish!:(value:Response)=>void;
+ mock.api.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ await u.click(u.item(other.title));
+ expect(u.dialog()?.querySelector('[data-pdf-source]')?.getAttribute('data-pdf-source')).toBe('/api/documents/files/part-1?preview=1');
+ await u.click(u.button('סגירה'));
+ expect(u.dialog()).toBeNull();
+ await act(async()=>finish(Response.json({entry:other})));
+ expect(u.dialog()).toBeNull();
 });
 
 it('searches attachment names from the library root and clears search without dropping focus',async()=>{

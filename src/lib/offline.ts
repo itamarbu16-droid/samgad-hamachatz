@@ -302,6 +302,35 @@ export async function discardPending(ids: string[]) {
 }
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   const method = init?.method || 'GET';
+  // The library catalog is read-only, so an unavailable/slow local store must
+  // not make an ordinary authenticated online request wait behind the outbox.
+  // Keep the offline snapshot as a best-effort, account-scoped copy.
+  if(method==='GET'&&url==='/api/documents'&&navigator.onLine){
+    let account:string|null=null;
+    try{account=localStorage.getItem(ACTIVE);}catch{/* network remains available */}
+    try{
+      const response=await network(url,init);
+      if(response.ok&&account){
+        const snapshot=response.clone();
+        void locked(async()=>{
+          if(localStorage.getItem(ACTIVE)!==account)return;
+          const state=await read(account!);
+          if(!state||state.user.id!==account||localStorage.getItem(ACTIVE)!==account)return;
+          const body=await snapshot.json();
+          if(!Array.isArray(body.entries)||!Array.isArray(body.folders))return;
+          state.snapshots[url]=body;
+          await write(state);
+        }).catch(()=>{});
+      }
+      // Never hide a server-side authorization rejection behind a snapshot.
+      if(response.status<500)return response;
+    }catch{/* fall back to previously saved catalog if available */}
+    try{
+      const state=await locked(()=>read());
+      if(state?.user.id===account&&state?.snapshots[url])return json(state.snapshots[url]);
+    }catch{/* storage unavailable */}
+    return json({error:'לא ניתן לטעון כרגע. בדקו את החיבור ונסו שוב'},503);
+  }
   // Network calls that never read or write the outbox must not hold its
   // lock, particularly slow document requests on a mobile connection.
   if (!queueable(url, method) && !(method === 'GET' && cachesSnapshot(url))) {

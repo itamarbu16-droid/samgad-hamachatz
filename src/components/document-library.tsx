@@ -49,8 +49,7 @@ export function DocumentAttachmentPreview({file}: {file: Attachment}) {
     {file.contentType === "application/pdf"
       ? <PdfReader key={file.id} source={source} filename={file.filename} />
       : <img src={source} alt={file.filename} style={{display:"block",maxWidth:"100%",maxHeight:"65vh",objectFit:"contain",marginInline:"auto"}} />}
-    <a className="button secondary" href={source} target="_blank" rel="noopener noreferrer">פתיחה בחלון נפרד</a>
-    <small>אם התצוגה אינה זמינה במכשיר, ניתן לפתוח במסך מלא או להוריד את הקובץ.</small>
+    {file.contentType !== "application/pdf" && <a className="button secondary" href={source} target="_blank" rel="noopener noreferrer">פתיחה בחלון נפרד</a>}
   </section>;
 }
 type Entry = {
@@ -97,6 +96,9 @@ export default function DocumentLibrary({
     [creating, setCreating] = useState(false),
     [files, setFiles] = useState<File[]>([]);
   const [previewAttachmentId,setPreviewAttachmentId]=useState<string|null>(null);
+  const [detailLoading,setDetailLoading]=useState(false);
+  const detailRequest=useRef<AbortController|null>(null);
+  useEffect(()=>()=>detailRequest.current?.abort(),[]);
   const previewFile=selected?.attachments.find(file=>file.id===previewAttachmentId&&file.contentType&&previewTypes.has(file.contentType))??selected?.attachments.find(file=>file.contentType&&previewTypes.has(file.contentType));
   const uploadCache=useRef<DocumentUploadCache>(new Map());
   const [uploadProgress,setUploadProgress]=useState("");
@@ -176,21 +178,34 @@ export default function DocumentLibrary({
     setNotice("");
   }
   async function openEntry(entry: Pick<Entry,'id'>, edit = false) {
-    setBusy(true);
-    setError("");
+    detailRequest.current?.abort();
+    const request=new AbortController();detailRequest.current=request;
+    const listed=entries.find(row=>row.id===entry.id);
+    // A click on a saved file can open the authenticated embedded reader as
+    // soon as its listed metadata is available; do not wait on a second call
+    // to hydrate the optional text summary.
+    const immediate=!edit&&listed?.attachments.some(file=>file.contentType&&previewTypes.has(file.contentType));
+    setError("");setPreviewAttachmentId(null);
+    if(immediate&&listed){setSelected(listed);setEditing(false);setFiles([]);setDetailLoading(true);}
+    else setBusy(true);
     try {
       const response = await apiFetch(`/api/documents/${entry.id}`, {
-        cache: "no-store",
+        cache: "no-store",signal:request.signal,
       });
+      if(request.signal.aborted)return;
       const value = await response.json();
-      if (!response.ok) throw new Error(value.error || "המסמך אינו זמין");
-      setSelected(value.entry);setPreviewAttachmentId(null);
+      if(request.signal.aborted)return;
+      if (!response.ok) {
+        if(immediate&&[401,403,404].includes(response.status))setSelected(null);
+        throw new Error(value.error || "המסמך אינו זמין");
+      }
+      setSelected(value.entry);
       setEditing(edit);
       setFiles([]);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "שגיאה בטעינה");
+      if(!request.signal.aborted)setError(error instanceof Error ? error.message : "שגיאה בטעינה");
     } finally {
-      setBusy(false);
+      if(!request.signal.aborted){setBusy(false);setDetailLoading(false);}
     }
   }
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -249,7 +264,7 @@ export default function DocumentLibrary({
       setBusy(false);setUploadProgress("");
     }
   }
-  const organizer = useDocumentOrganizer({folders,folder,section,canWrite,manager,editorContext:editAll||role==="deputy",userId,refresh:async()=>{await load();setTrackingVersion(value=>value+1);},navigate:openFolder,closeDocument:()=>{setSelected(null);setEditing(false);},edit:entry=>void openEntry(entry,true)});
+  const organizer = useDocumentOrganizer({folders,folder,section,canWrite,manager,editorContext:editAll||role==="deputy",userId,refresh:async()=>{await load();setTrackingVersion(value=>value+1);},navigate:openFolder,closeDocument:()=>{detailRequest.current?.abort();setDetailLoading(false);setSelected(null);setEditing(false);},edit:entry=>void openEntry(entry,true)});
   const modalOpen = creating || Boolean(selected);
   const editForm = creating || editing;
   const tracking = section === "library" && (()=>{let id=folder;const seen=new Set<string>();while(id&&!seen.has(id)){if(id==='trackers')return true;seen.add(id);id=catalog.find(f=>f.id===id)?.parent??null;}return false;})();
@@ -442,6 +457,7 @@ export default function DocumentLibrary({
           }
           close={() => {
             if(busy)return;
+            detailRequest.current?.abort();setDetailLoading(false);
             setCreating(false);
             setSelected(null);
             setEditing(false);
@@ -549,9 +565,6 @@ export default function DocumentLibrary({
                     {selected.documentDate ? date(selected.documentDate) : `עודכן: ${date(selected.updatedAt)}`}
                   </span>
                 </p>
-                {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
-                  ? <><ArmonPdfLink /><ArmonReference /></>
-                  : selected.body && <div className="document-body">{selected.body}</div>}
                 
                 <div className="document-attachments">
                   {selected.attachments.map((file) => (
@@ -569,11 +582,16 @@ export default function DocumentLibrary({
                   ))}
                 </div>
                 {previewFile && <DocumentAttachmentPreview key={previewFile.id} file={previewFile} />}
+                {section === "library" && selected.body?.trim() === `המסמך הרשמי באתר צה״ל:\n${armonPdf}`
+                  ? <><ArmonPdfLink /><ArmonReference /></>
+                  : selected.body && <div className="document-body">{selected.body}</div>}
+                {detailLoading&&<p role="status">טוען את פרטי המסמך…</p>}
                 {canWrite && (manager || selected.creatorId === userId) && (
                   <div className="modal-actions">
-                    <button className="button secondary" onClick={()=>organizer.showActions(selected)}>פעולות נוספות · העברה / מחיקה</button>
+                    <button className="button secondary" disabled={detailLoading} onClick={()=>organizer.showActions(selected)}>פעולות נוספות · העברה / מחיקה</button>
                     <button
                       className="button primary"
+                      disabled={detailLoading}
                       onClick={() => {
                         setEditing(true);
                         setFiles([]);

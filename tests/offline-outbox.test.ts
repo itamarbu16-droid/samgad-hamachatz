@@ -365,3 +365,14 @@ it('keeps a queued recurring approval distinct until it syncs exactly once',asyn
  expect(confirmed).toMatchObject({version:2,done:true,completions:{recipient:report}});
  expect(confirmed.approvalPendingSync).toBeUndefined();
 });
+
+it('loads the online document catalog even when local storage fails, without masking an auth rejection',async()=>{
+ await apiFetch('/api/workspace');
+ vi.stubGlobal('indexedDB',{open:()=>{throw Error('storage disabled');}});
+ const catalog={entries:[{id:'synthetic',title:'fixture'}],folders:[]};
+ const network=vi.fn().mockResolvedValueOnce(Response.json(catalog)).mockResolvedValueOnce(Response.json({error:'login'},{status:401}));
+ vi.stubGlobal('fetch',network);
+ expect(await (await apiFetch('/api/documents')).json()).toEqual(catalog);
+ expect((await apiFetch('/api/documents')).status).toBe(401);
+ expect(network).toHaveBeenCalledTimes(2);
+});
