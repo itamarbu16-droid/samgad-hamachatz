@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {PDFDocumentProxy, PDFPageProxy} from "pdfjs-dist";
+import {fetchPdfRange, PDF_RANGE_BYTES} from "@/lib/pdf-range-client";
 const assets="/pdfjs-5.7.284/";
 export function PdfReader({source,filename}:{source:string;filename:string}){
  const [document,setDocument]=useState<PDFDocumentProxy|null>(null);
@@ -19,21 +20,48 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
    const observer=new ResizeObserver(measure);observer.observe(node);return()=>observer.disconnect();
  },[]);
  useEffect(()=>{
-   let cancelled=false;
+   let cancelled=false,failed=false;
+   const controller=new AbortController();
    let task:ReturnType<typeof import("pdfjs-dist")["getDocument"]>|undefined;
+   const fail=()=>{
+     if(cancelled||failed)return;
+     failed=true;controller.abort();clearTimeout(loadingTimeout);
+     setDocument(null);setError("לא ניתן לפתוח את ה־PDF כרגע. אפשר לנסות מחדש או להוריד את הקובץ.");setStatus("");
+     void task?.destroy().catch(()=>{});
+   };
    setDocument(null);setPage(1);setError("");setStatus("טוען את המסמך…");setZoom(1);
+   const loadingTimeout=setTimeout(fail,45_000);
    void (async()=>{
      try{
-       const pdf=await import("pdfjs-dist/legacy/build/pdf.mjs");
-       if(cancelled)return;
+       const [pdf,initial]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"),fetchPdfRange(source,0,PDF_RANGE_BYTES,controller.signal)]);
+       if(cancelled||failed)return;
        pdf.GlobalWorkerOptions.workerSrc=assets+"pdf.worker.min.mjs";
-       task=pdf.getDocument({url:source,withCredentials:true,rangeChunkSize:1024*1024,disableAutoFetch:true,disableStream:true,cMapUrl:assets+"cmaps/",cMapPacked:true,standardFontDataUrl:assets+"standard_fonts/",wasmUrl:assets+"wasm/"});
-       task.onProgress=({loaded,total}:{loaded:number;total:number})=>{if(!cancelled&&total>0)setStatus(`טוען את המסמך… ${Math.min(100,Math.round(loaded/total*100))}%`);};
+       const length=initial.length;
+       class RangeTransport extends pdf.PDFDataRangeTransport {
+         requestDataRange(begin:number,end:number){
+           void (async()=>{
+             try{
+               const bytes=new Uint8Array(end-begin);
+               for(let offset=begin;offset<end;offset+=PDF_RANGE_BYTES){
+                 const {data}=await fetchPdfRange(source,offset,Math.min(end,offset+PDF_RANGE_BYTES),controller.signal,length);
+                 if(cancelled||failed)return;
+                 bytes.set(data,offset-begin);
+               }
+               if(!cancelled&&!failed)this.onDataRange(begin,bytes);
+             }catch{fail();}
+           })();
+         }
+         abort(){controller.abort();}
+       }
+       const range=new RangeTransport(length,initial.data,initial.data.byteLength===length);
+       task=pdf.getDocument({range,rangeChunkSize:PDF_RANGE_BYTES,disableAutoFetch:true,disableStream:true,cMapUrl:assets+"cmaps/",cMapPacked:true,standardFontDataUrl:assets+"standard_fonts/",wasmUrl:assets+"wasm/"});
+       task.onProgress=({loaded,total}:{loaded:number;total:number})=>{if(!cancelled&&!failed&&total>0)setStatus(`טוען את המסמך… ${Math.min(100,Math.round(loaded/total*100))}%`);};
        const result=await task.promise;
-       if(!cancelled){setDocument(result);setStatus("טוען עמוד…");}
-     }catch{if(!cancelled){setError("לא ניתן לפתוח את ה־PDF כרגע. אפשר לנסות מחדש או להוריד את הקובץ.");setStatus("");}}
+       clearTimeout(loadingTimeout);
+       if(!cancelled&&!failed){setDocument(result);setStatus("טוען עמוד…");}
+     }catch{fail();}
    })();
-   return()=>{cancelled=true;void task?.destroy().catch(()=>{});};
+   return()=>{cancelled=true;clearTimeout(loadingTimeout);controller.abort();void task?.destroy().catch(()=>{});};
  },[source,attempt]);
  useEffect(()=>{
    if(!document||!width||!canvas.current)return;
@@ -41,6 +69,7 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
    let render:ReturnType<PDFPageProxy["render"]>|undefined;
    setStatus("טוען עמוד…");setError("");
    const target=canvas.current;
+   const pageTimeout=setTimeout(()=>{if(!cancelled){cancelled=true;render?.cancel();setError("העמוד לא נטען. נסו שוב או הורידו את המסמך.");setStatus("");}},45_000);
    void (async()=>{
      try{
        const pdfPage=await document.getPage(page);if(cancelled)return;
@@ -52,9 +81,9 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
        target.style.width=Math.ceil(viewport.width/ratio)+"px";target.style.height=Math.ceil(viewport.height/ratio)+"px";
        render=pdfPage.render({canvas:target,viewport});await render.promise;
        if(!cancelled)setStatus("");
-     }catch{if(!cancelled){setError("העמוד לא נטען. נסו שוב או הורידו את המסמך.");setStatus("");}}
+     }catch{if(!cancelled){setError("העמוד לא נטען. נסו שוב או הורידו את המסמך.");setStatus("");}}finally{clearTimeout(pageTimeout);}
    })();
-   return()=>{cancelled=true;render?.cancel();};
+   return()=>{cancelled=true;clearTimeout(pageTimeout);render?.cancel();};
  },[document,page,width,zoom]);
  return <div className="embedded-pdf-reader" aria-label={`קורא PDF: ${filename}`}>
    {document&&<div style={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",gap:8,marginBlock:8}}>

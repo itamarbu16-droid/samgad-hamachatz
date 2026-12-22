@@ -18,6 +18,13 @@ export async function GET(request:Request,context:{params:Promise<{id:string}>})
   const start=range?.start??0,end=range?.end??file.byteSize;
   headers["Content-Length"]=String(end-start);
   if(range)headers["Content-Range"]=`bytes ${start}-${end-1}/${file.byteSize}`;
+  // Range responses of up to one MiB are small enough to finish before headers
+  // are sent. A read error becomes an ordinary API error instead of a stalled
+  // body, and PDF viewers never depend on a full streaming request.
+  if(range&&end-start<=1024*1024){
+   const bytes=await readDocumentBytes(p,id,start,end);
+   return new Response(new Uint8Array(bytes),{status:206,headers});
+  }
   let offset=start,cancelled=false;
   const stream=new ReadableStream<Uint8Array>({
    async pull(controller){

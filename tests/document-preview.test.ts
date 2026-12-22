@@ -79,3 +79,10 @@ it('starts a large download without loading its entire body into memory',async()
  await reader.cancel();
  expect(mocks.bytes).toHaveBeenCalledTimes(1);
 });
+it('returns an ordinary API error when the requested bounded slice cannot be read',async()=>{
+ mocks.metadata.mockResolvedValue({byteSize:100*1024*1024,filename:'sample.pdf',contentType:'application/pdf'});
+ mocks.bytes.mockRejectedValueOnce(Error('synthetic read failure'));
+ const response=await request('?preview=1','bytes=0-1048575');
+ expect(response.status).toBe(403);
+ expect(mocks.bytes).toHaveBeenCalledExactlyOnceWith(mocks.principal,'file',0,1024*1024);
+});
