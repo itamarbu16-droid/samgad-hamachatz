@@ -40,6 +40,7 @@ export function buildMeetingReport(source: ReviewSource) {
     }
   }
   const totals = {late:0, open:0, approval:0};
+  const lateBands = {week1:0,week2:0,week3:0,longer:0,unknown:0};
   for (const r of source.records) {
     if (r.personal || r.category !== 'task' || ['completed','cancelled'].includes(r.status)) continue;
     const title = r.title.trim();
@@ -50,6 +51,12 @@ export function buildMeetingReport(source: ReviewSource) {
     const due = validDue(r.dueDate);
     const created = validDue(r.createdOn??null);
     const today = validDue(source.today);
+    // Aggregate all overdue work without exposing unrecognized task content,
+    // due dates or associating the aging bands with a person.
+    if (r.overdue && (!pending || outstanding.length)) {
+      const days = due && today ? (Date.parse(today)-Date.parse(due))/86400000 : 0;
+      lateBands[days<1?'unknown':days<=7?'week1':days<=14?'week2':days<=21?'week3':'longer']++;
+    }
     const ageDays = created && today && created<=today ? (Date.parse(today)-Date.parse(created))/86400000 : null;
     const roles = (ids: string[]) => {
       if (r.shared) return ['משימה משותפת'];
@@ -71,7 +78,7 @@ export function buildMeetingReport(source: ReviewSource) {
     if (pending) rows.push({title, roles:approvalRoles, due, ageDays, lateDays:0, action:'approval', blocked:false});
   }
   rows.sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
-  return {generatedAt:source.generatedAt,today:source.today,rows,excluded,totals,
+  return {generatedAt:source.generatedAt,today:source.today,rows,excluded,totals,lateBands,
     roles:[...byRole].sort(([a],[b])=>a.localeCompare(b,'he')).map(([role,s])=>({role,...s}))};
 }
 export type MeetingReport = ReturnType<typeof buildMeetingReport>;

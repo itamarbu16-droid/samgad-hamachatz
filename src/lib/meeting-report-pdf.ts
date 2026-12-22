@@ -75,14 +75,26 @@ export async function createMeetingPdf(report:MeetingReport):Promise<Blob> {
     await save();
   }
   const lateRows=report.rows.filter(r=>r.action==='late').sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
-  for(const page of (lateRows.length ? paginate(lateRows,8) : [[]])){
+  start('משך החריגות','התפלגות ימי איחור מהתג״ב בכלל המשימות');
+  text(1518,285,String(report.totals.late),94,accent,true);
+  text(1518,390,'משימות באיחור',32,fg,true);
+  const bands=report.lateBands ?? {week1:0,week2:0,week3:0,longer:0,unknown:report.totals.late};
+  const bandCards=[['week1','1–7 ימים'],['week2','8–14 ימים'],['week3','15–21 ימים'],['longer','22 ימים ומעלה']] as const;
+  bandCards.forEach(([key,label],i)=>{
+    const right=1518-364*i;
+    rect(right-340,475,340,190,'#1b2028');
+    text(right-26,493,String(bands[key]),62,accent,true);
+    text(right-26,585,label,29,fg,true,'right',290);
+  });
+  if(bands.unknown)text(1518,699,`ל־${bands.unknown} משימות אין תאריך יעד תקין לחישוב`,26,muted);
+  text(1518,761,`פירוט מנהלתי מזוהה: ${lateRows.length} מתוך ${report.totals.late} משימות בחריגה`,25,muted);
+  await save();
+  for(const page of paginate(lateRows,8)){
     start('משימות באיחור','פירוט חריגות מנהלתיות לפי ימי איחור מהתג״ב');
-    if(page.length){
-      tabular([{s:'משימה',x:1492},{s:'אחראים',x:825},{s:'תג״ב',x:440},{s:'ימי איחור',x:220}],page.map(r=>[
-        {s:r.title,x:1492,max:635},{s:r.roles.join(' · ')||'ללא שיוך',x:825,max:355},
-        {s:dateLabel(r.due),x:440,max:175},{s:r.due&&r.lateDays>0?String(r.lateDays):'—',x:220,color:accent,max:138},
-      ]));
-    } else text(1518,390,report.totals.late?'אין חריגות מנהלתיות מזוהות לפירוט בשקף זה':'אין משימות באיחור',34,muted);
+    tabular([{s:'משימה',x:1492},{s:'אחראים',x:825},{s:'תג״ב',x:440},{s:'ימי איחור',x:220}],page.map(r=>[
+      {s:r.title,x:1492,max:635},{s:r.roles.join(' · ')||'ללא שיוך',x:825,max:355},
+      {s:dateLabel(r.due),x:440,max:175},{s:r.due&&r.lateDays>0?String(r.lateDays):'—',x:220,color:accent,max:138},
+    ]));
     if(lateRows.length<report.totals.late) text(1518,794,'הפירוט כולל משימות מנהלתיות מזוהות בלבד; הסיכום כולל את כלל המשימות.',22,muted);
     await save();
   }

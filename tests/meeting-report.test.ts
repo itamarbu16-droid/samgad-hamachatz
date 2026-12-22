@@ -64,15 +64,24 @@ describe('meeting report',()=>{
     try {
       await createMeetingPdf(report({...base,title:'עדכון טבלת חופשות',dueDate:'2026-11-25'},
         {...base,title:'עדכון טבלת נוכחות',dueDate:'2026-12-02'}));
-      const late=slides.find(s=>s.includes('משימות באיחור'))!;
+      const late=slides.find(s=>s.includes('ימי איחור'))!;
       expect(late).toContain('ימי איחור');
       expect(late).toContain('25.11.2026');
       expect(late).toContain('8');
       expect(late.indexOf('עדכון טבלת חופשות')).toBeLessThan(late.indexOf('עדכון טבלת נוכחות'));
       slides.length=0;
       await createMeetingPdf(report({...base,title:'unrecognized'}));
-      expect(slides.find(s=>s.includes('משימות באיחור'))).toContain('אין חריגות מנהלתיות מזוהות לפירוט בשקף זה');
+      const aging=slides.find(s=>s.includes('משך החריגות'))!;
+      expect(aging).toContain('1');
+      expect(aging).toContain('פירוט מנהלתי מזוהה: 0 מתוך 1 משימות בחריגה');
+      expect(aging.some(t=>t.includes('אין חריגות'))).toBe(false);
     } finally {vi.unstubAllGlobals();}
+  });
+  it('counts overdue ages across all tasks, separately from recognized titles',()=>{
+    const data=report(...['2026-12-02','2026-11-23','2026-11-17','2026-11-01',null].map(dueDate=>({...base,title:'unrecognized',dueDate})), {...base,status:'pending_review',overdue:false,awaitingApprovalIds:['a'],outstandingAssigneeIds:[]});
+    expect(data.rows.filter(r=>r.action==='late')).toEqual([]);
+    expect(data.totals.late).toBe(5);
+    expect(data.lateBands).toEqual({week1:1,week2:1,week3:1,longer:1,unknown:1});
   });
   it('writes a correctly indexed two-page PDF',async()=>{
     const file=jpegSlidesPdf([new Uint8Array([0xff,0xd8,0xff,0xd9]),new Uint8Array([65,66,67])]);
