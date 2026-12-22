@@ -99,7 +99,7 @@ export default function DocumentLibrary({
   const [detailLoading,setDetailLoading]=useState(false);
   const detailRequest=useRef<AbortController|null>(null);
   useEffect(()=>()=>detailRequest.current?.abort(),[]);
-  const previewFile=selected?.attachments.find(file=>file.id===previewAttachmentId&&file.contentType&&previewTypes.has(file.contentType))??selected?.attachments.find(file=>file.contentType&&previewTypes.has(file.contentType));
+  const previewFile=selected?.attachments.find(file=>file.id===previewAttachmentId&&file.contentType&&previewTypes.has(file.contentType))??(section==="library"?selected?.attachments.find(file=>file.contentType==="application/pdf"):undefined)??selected?.attachments.find(file=>file.contentType&&previewTypes.has(file.contentType));
   const uploadCache=useRef<DocumentUploadCache>(new Map());
   const [uploadProgress,setUploadProgress]=useState("");
   const [trackingVersion,setTrackingVersion]=useState(0);
@@ -267,6 +267,7 @@ export default function DocumentLibrary({
   const organizer = useDocumentOrganizer({folders,folder,section,canWrite,manager,editorContext:editAll||role==="deputy",userId,refresh:async()=>{await load();setTrackingVersion(value=>value+1);},navigate:openFolder,closeDocument:()=>{detailRequest.current?.abort();setDetailLoading(false);setSelected(null);setEditing(false);},edit:entry=>void openEntry(entry,true)});
   const modalOpen = creating || Boolean(selected);
   const editForm = creating || editing;
+  const readingBook = shelf && !editForm && !!selected && previewFile?.contentType === 'application/pdf';
   const tracking = section === "library" && (()=>{let id=folder;const seen=new Set<string>();while(id&&!seen.has(id)){if(id==='trackers')return true;seen.add(id);id=catalog.find(f=>f.id===id)?.parent??null;}return false;})();
   const pendingCards=visiblePending.map(job=><article key={job.id} className="panel upload-job-card" aria-label="מסמך בהעלאה">
     <DocumentUploadJob job={job} store={backgroundUpload} showFiles/>
@@ -446,6 +447,7 @@ export default function DocumentLibrary({
       {modalOpen && (
         <Modal
           wide
+          fullScreen={readingBook}
           title={
             editForm
               ? creating
@@ -469,7 +471,20 @@ export default function DocumentLibrary({
               {error}
             </p>
           )}
-          {editForm ? (
+          {readingBook && selected && previewFile ? (
+            <div className={styles.bookReader}>
+              <div className={styles.readerActions}>
+                {selected.attachments.filter(f=>f.contentType==="application/pdf").length>1 && <div className={styles.readerParts} aria-label="חלקי הספר">
+                  {selected.attachments.filter(f=>f.contentType==="application/pdf").map((f,i)=>(
+                    <button type="button" key={f.id} title={f.filename} aria-label={`פתיחת ${f.filename} בתוך האפליקציה`} aria-pressed={f.id===previewFile.id} className={`button ${f.id===previewFile.id?"primary":"secondary"}`} onClick={()=>setPreviewAttachmentId(f.id)}>חלק {i+1}</button>
+                  ))}
+                </div>}
+                <a className="document-icon-action" href={`/api/documents/files/${encodeURIComponent(previewFile.id)}`} download aria-label={`הורדת ${previewFile.filename}`} title="הורדה אופציונלית"><Download size={18} aria-hidden="true"/></a>
+                {canWrite && (manager || selected.creatorId===userId) && !organizer.canContextEntry(selected) && <button type="button" className="button secondary" disabled={detailLoading} onClick={()=>organizer.showActions(selected)}>פעולות מסמך</button>}
+              </div>
+              <PdfReader key={previewFile.id} source={`/api/documents/files/${encodeURIComponent(previewFile.id)}?preview=1`} filename={previewFile.filename}/>
+            </div>
+          ) : editForm ? (
             <form onSubmit={save}>
               <label>
                 כותרת

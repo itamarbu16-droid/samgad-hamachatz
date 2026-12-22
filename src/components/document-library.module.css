@@ -188,3 +188,7 @@ button.attachmentTitle {
   padding: 0;
 }
 button.attachmentTitle[aria-pressed="true"] { color: var(--teal); }
+.bookReader { min-width: 0; min-height: 100%; }
+.readerActions { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; padding-block:6px; }
+.readerParts { flex:1; display:flex; gap:6px; overflow-x:auto; min-width:0; }
+.readerParts button { white-space:nowrap; flex:0 0 auto; min-height:44px; }

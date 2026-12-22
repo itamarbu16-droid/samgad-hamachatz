@@ -61,6 +61,7 @@ export function Modal({
   close,
   children,
   wide = false,
+  fullScreen = false,
   actionSheet = false,
   contextAnchor = null,
 }: {
@@ -68,6 +69,7 @@ export function Modal({
   close: () => void;
   children: ReactNode;
   wide?: boolean;
+  fullScreen?: boolean;
   actionSheet?: boolean;
   contextAnchor?: HTMLElement | null;
 }) {
@@ -203,7 +205,7 @@ export function Modal({
   if (!mounted) return null;
   return createPortal(
     <div
-      className={"modal-backdrop"+(actionSheet?" document-context-backdrop":"")}
+      className={"modal-backdrop"+(fullScreen?" fullscreen-reader-backdrop":"")+(actionSheet?" document-context-backdrop":"")}
       onPointerDownCapture={()=>{openingClickUntil.current=0;}}
       onClickCapture={e=>{
         // The same release that opened a touch menu must not hit the backdrop
@@ -217,7 +219,7 @@ export function Modal({
       {contextAnchor&&<div aria-hidden="true" ref={highlight} className="document-context-spotlight"/>}
       <section
         ref={section}
-        className={"modal"+(wide?" wide":"")+(actionSheet?" document-context-sheet":"")}
+        className={"modal"+(wide?" wide":"")+(fullScreen?" fullscreen-reader-modal":"")+(actionSheet?" document-context-sheet":"")}
         role="dialog"
         aria-modal="true"
         aria-label={title}

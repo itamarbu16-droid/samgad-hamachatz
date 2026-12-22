@@ -2525,3 +2525,41 @@ input[type=checkbox], input[type=radio] { accent-color: var(--teal); }
 .safety-week-groups ul { padding-inline-start:18px; margin:0; }
 .safety-week-summary > section { margin-block:12px; }
 .safety-week-summary > section > h4 { margin-block:0 6px; }
+
+/* Library book reading is a dedicated edge-to-edge screen, not a details sheet. */
+.modal-backdrop.fullscreen-reader-backdrop {
+  padding: 0;
+  background: var(--surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  align-items: stretch;
+}
+.modal.fullscreen-reader-modal {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top);
+}
+.fullscreen-reader-modal .modal-heading {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  gap: 10px;
+}
+.fullscreen-reader-modal .modal-heading h2 {
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.fullscreen-reader-modal .modal-body {
+  padding: 0 8px env(safe-area-inset-bottom);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.fullscreen-reader-modal .embedded-pdf-reader { width: min(100%, 1100px); margin-inline: auto; }
+.fullscreen-reader-modal .embedded-pdf-reader > div:last-child { max-height: none !important; }

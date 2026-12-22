@@ -186,6 +186,9 @@ it('opens the book in-app and switches between PDF parts with separate download 
  expect(card.querySelector('img')?.getAttribute('src')).toBe('/brand/605-icon-192.png');
  await u.click(card);
  expect(u.dialog()?.getAttribute('aria-label')).toBe(other.title);
+ expect(u.dialog()?.classList.contains('fullscreen-reader-modal')).toBe(true);
+ expect(u.dialog()?.textContent).not.toContain('Synthetic body');
+ expect(u.dialog()?.textContent).not.toContain('עריכת סיכום / מסמך');
  const shown=()=>u.dialog()!.querySelector('[data-pdf-source]')?.getAttribute('data-pdf-source');
  expect(shown()).toBe('/api/documents/files/part-1?preview=1');
  for(const file of other.attachments){
@@ -202,6 +205,7 @@ it('shows the PDF immediately even while fetching details, and ignores a late re
  mock.api.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
  await u.click(u.item(other.title));
  expect(u.dialog()?.querySelector('[data-pdf-source]')?.getAttribute('data-pdf-source')).toBe('/api/documents/files/part-1?preview=1');
+ expect(u.dialog()?.classList.contains('fullscreen-reader-modal')).toBe(true);
  await u.click(u.button('סגירה'));
  expect(u.dialog()).toBeNull();
  await act(async()=>finish(Response.json({entry:other})));
