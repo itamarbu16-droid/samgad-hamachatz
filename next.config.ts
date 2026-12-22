@@ -12,7 +12,7 @@ const config: NextConfig = {
       { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
       { key: 'X-Frame-Options', value: 'DENY' },
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' }
-    ] }, {
+    ] }, { source: '/pdfjs-5.7.284/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] }, {
       // Authenticated attachment previews may be framed only by this application.
       // Keep this after the global DENY rule: Next uses the last matching value.
       source: '/api/documents/files/:id',

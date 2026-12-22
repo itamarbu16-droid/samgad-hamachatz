@@ -1,4 +1,6 @@
 // Fetch a bounded, authenticated slice without opening a full-file GET first.
+// Read sparse PDF structures in 128KiB chunks; retain the one-MiB cap for contiguous reads.
+export const PDF_READ_CHUNK_BYTES=128*1024;
 export const PDF_RANGE_BYTES=1024*1024;
 export async function fetchPdfRange(source:string,begin:number,end:number,signal:AbortSignal,expectedLength?:number){
  const controller=new AbortController();

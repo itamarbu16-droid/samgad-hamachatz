@@ -86,3 +86,11 @@ it('returns an ordinary API error when the requested bounded slice cannot be rea
  expect(response.status).toBe(403);
  expect(mocks.bytes).toHaveBeenCalledExactlyOnceWith(mocks.principal,'file',0,1024*1024);
 });
+
+it("caches only versioned public PDF viewer assets, not private document bytes",async()=>{
+ const headers=await nextConfig.headers!();
+ expect(headers.find(rule=>rule.source==='/pdfjs-5.7.284/:path*')?.headers).toContainEqual({key:'Cache-Control',value:'public, max-age=31536000, immutable'});
+ mocks.metadata.mockResolvedValue({byteSize:9,filename:'sample.pdf',contentType:'application/pdf'});
+ const response=await request('?preview=1','bytes=0-8');
+ expect(response.headers.get('cache-control')).toBe('private, no-store');
+});

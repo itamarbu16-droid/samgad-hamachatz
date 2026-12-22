@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import type {PDFDocumentProxy, PDFPageProxy} from "pdfjs-dist";
-import {fetchPdfRange, PDF_RANGE_BYTES} from "@/lib/pdf-range-client";
+import {fetchPdfRange, PDF_RANGE_BYTES, PDF_READ_CHUNK_BYTES} from "@/lib/pdf-range-client";
 const assets="/pdfjs-5.7.284/";
 export function PdfReader({source,filename}:{source:string;filename:string}){
  const [document,setDocument]=useState<PDFDocumentProxy|null>(null);
@@ -30,11 +30,14 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
      void task?.destroy().catch(()=>{});
    };
    setDocument(null);setPage(1);setError("");setStatus("טוען את המסמך…");setZoom(1);
-   const loadingTimeout=setTimeout(fail,45_000);
+   let loadingTimeout=setTimeout(fail,45_000);
+   let loadedDocument=false;
+   const markProgress=()=>{if(!loadedDocument&&!cancelled&&!failed){clearTimeout(loadingTimeout);loadingTimeout=setTimeout(fail,45_000);}};
    void (async()=>{
      try{
-       const [pdf,initial]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"),fetchPdfRange(source,0,PDF_RANGE_BYTES,controller.signal)]);
+       const [pdf,initial]=await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"),fetchPdfRange(source,0,PDF_READ_CHUNK_BYTES,controller.signal)]);
        if(cancelled||failed)return;
+       markProgress();
        pdf.GlobalWorkerOptions.workerSrc=assets+"pdf.worker.min.mjs";
        const length=initial.length;
        class RangeTransport extends pdf.PDFDataRangeTransport {
@@ -45,7 +48,7 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
                for(let offset=begin;offset<end;offset+=PDF_RANGE_BYTES){
                  const {data}=await fetchPdfRange(source,offset,Math.min(end,offset+PDF_RANGE_BYTES),controller.signal,length);
                  if(cancelled||failed)return;
-                 bytes.set(data,offset-begin);
+                 markProgress();bytes.set(data,offset-begin);
                }
                if(!cancelled&&!failed)this.onDataRange(begin,bytes);
              }catch{fail();}
@@ -54,10 +57,10 @@ export function PdfReader({source,filename}:{source:string;filename:string}){
          abort(){controller.abort();}
        }
        const range=new RangeTransport(length,initial.data,initial.data.byteLength===length);
-       task=pdf.getDocument({range,rangeChunkSize:PDF_RANGE_BYTES,disableAutoFetch:true,disableStream:true,cMapUrl:assets+"cmaps/",cMapPacked:true,standardFontDataUrl:assets+"standard_fonts/",wasmUrl:assets+"wasm/"});
+       task=pdf.getDocument({range,rangeChunkSize:PDF_READ_CHUNK_BYTES,disableAutoFetch:true,disableStream:true,cMapUrl:assets+"cmaps/",cMapPacked:true,standardFontDataUrl:assets+"standard_fonts/",wasmUrl:assets+"wasm/"});
        task.onProgress=({loaded,total}:{loaded:number;total:number})=>{if(!cancelled&&!failed&&total>0)setStatus(`טוען את המסמך… ${Math.min(100,Math.round(loaded/total*100))}%`);};
        const result=await task.promise;
-       clearTimeout(loadingTimeout);
+       loadedDocument=true;clearTimeout(loadingTimeout);
        if(!cancelled&&!failed){setDocument(result);setStatus("טוען עמוד…");}
      }catch{fail();}
    })();

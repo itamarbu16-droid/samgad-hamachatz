@@ -21,8 +21,8 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreA
 it("loads a single authenticated PDF, renders one page and advances without opening a new window",async()=>{
  await act(async()=>root.render(<PdfReader source="/api/documents/files/fixture?preview=1" filename="fixture.pdf"/>));
  await act(async()=>{await new Promise(r=>setTimeout(r,10));});
- expect(mock.getDocument).toHaveBeenCalledWith(expect.objectContaining({range:expect.objectContaining({length:16,initialData:new Uint8Array(16)}),disableStream:true,disableAutoFetch:true}));
- expect(fetch).toHaveBeenCalledWith("/api/documents/files/fixture?preview=1",expect.objectContaining({headers:{Range:"bytes=0-1048575"},credentials:"same-origin"}));
+ expect(mock.getDocument).toHaveBeenCalledWith(expect.objectContaining({range:expect.objectContaining({length:16,initialData:new Uint8Array(16)}),disableStream:true,disableAutoFetch:true,rangeChunkSize:131072}));
+ expect(fetch).toHaveBeenCalledWith("/api/documents/files/fixture?preview=1",expect.objectContaining({headers:{Range:"bytes=0-131071"},credentials:"same-origin"}));
  expect(mock.getPage).toHaveBeenCalledWith(1);
  expect(host.textContent).toContain("עמוד 1 מתוך 2");
  expect(host.querySelector("canvas")?.style.display).toBe("block");
