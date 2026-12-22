@@ -74,12 +74,23 @@ export async function createMeetingPdf(report:MeetingReport):Promise<Blob> {
     ]));
     await save();
   }
-  for(const action of ['late','open','approval'] as const) for(const page of paginate(report.rows.filter(r=>r.action===action),8)){
-    start(action==='late'?'חריגות לטיפול':action==='approval'?'משימות שממתינות לאישור':'משימות פתוחות',
-      action==='late'?'ממוין לפי ימי חריגה מהתג״ב, מהגבוה לנמוך':'לפי תאריך היעד באפליקציה');
-    tabular([{s:'משימה',x:1492},{s:'אחראים',x:935},{s:'תג״ב',x:555},{s:'ימים מיצירה',x:365},{s:action==='late'?'ימי חריגה':'סטטוס',x:187}],
+  const lateRows=report.rows.filter(r=>r.action==='late').sort((a,b)=>b.lateDays-a.lateDays||(a.due??'9999').localeCompare(b.due??'9999')||a.title.localeCompare(b.title,'he'));
+  for(const page of (lateRows.length ? paginate(lateRows,8) : [[]])){
+    start('משימות באיחור','פירוט חריגות מנהלתיות לפי ימי איחור מהתג״ב');
+    if(page.length){
+      tabular([{s:'משימה',x:1492},{s:'אחראים',x:825},{s:'תג״ב',x:440},{s:'ימי איחור',x:220}],page.map(r=>[
+        {s:r.title,x:1492,max:635},{s:r.roles.join(' · ')||'ללא שיוך',x:825,max:355},
+        {s:dateLabel(r.due),x:440,max:175},{s:r.due&&r.lateDays>0?String(r.lateDays):'—',x:220,color:accent,max:138},
+      ]));
+    } else text(1518,390,report.totals.late?'אין חריגות מנהלתיות מזוהות לפירוט בשקף זה':'אין משימות באיחור',34,muted);
+    if(lateRows.length<report.totals.late) text(1518,794,'הפירוט כולל משימות מנהלתיות מזוהות בלבד; הסיכום כולל את כלל המשימות.',22,muted);
+    await save();
+  }
+  for(const action of ['open','approval'] as const) for(const page of paginate(report.rows.filter(r=>r.action===action),8)){
+    start(action==='approval'?'משימות שממתינות לאישור':'משימות פתוחות','לפי תאריך היעד באפליקציה');
+    tabular([{s:'משימה',x:1492},{s:'אחראים',x:935},{s:'תג״ב',x:555},{s:'ימים מיצירה',x:365},{s:'סטטוס',x:187}],
       page.map(r=>[{s:r.title,x:1492,max:527},{s:r.roles.join(' · ')||'ללא שיוך',x:935,max:358},
-        {s:dateLabel(r.due),x:555,max:168},{s:r.ageDays===null?'—':String(r.ageDays),x:365},{s:r.action==='late'&&r.lateDays?String(r.lateDays):r.blocked?'חסומה':statusText[r.action],x:188,color:r.action==='late'?accent:gold,max:110}]));
+        {s:dateLabel(r.due),x:555,max:168},{s:r.ageDays===null?'—':String(r.ageDays),x:365},{s:r.blocked?'חסומה':statusText[r.action],x:188,color:gold,max:110}]));
     text(1518,794,'ימים מיצירה: לפי תאריך פתיחת המשימה, לא לפי מועד השיוך לאחראי.',21,muted);
     await save();
   }

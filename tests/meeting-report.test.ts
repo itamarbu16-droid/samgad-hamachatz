@@ -1,6 +1,6 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {buildMeetingReport,type ReviewSource} from '../src/lib/meeting-report';
-import {jpegSlidesPdf} from '../src/lib/meeting-report-pdf';
+import {createMeetingPdf,jpegSlidesPdf} from '../src/lib/meeting-report-pdf';
 
 const base: ReviewSource['records'][number] = {
   title:'מעקב בטיחות שבוע 47',category:'task',personal:false,
@@ -42,6 +42,37 @@ describe('meeting report',()=>{
   it('distinguishes age from deadline and shows unknown creation dates as unknown',()=>{
     const data=report({...base,createdOn:'2026-12-03'},{...base,createdOn:undefined},{...base,createdOn:'2026-12-04'});
     expect(data.rows.map(r=>[r.ageDays,r.lateDays])).toEqual([[0,3],[null,3],[null,3]]);
+  });
+  it('includes bounded administrative phrases, ranks late days, and does not reveal unrecognized details',()=>{
+    const data=report({...base,title:'חתימה על חרמוניות כלל החיילים',dueDate:'2026-11-28'},
+      {...base,title:'השלמת טבלת חופשות',dueDate:'2026-12-02'},
+      {...base,title:'השלמת טבלת חופשות — פרטים נוספים'},
+      {...base,title:'מילוי טופס נוכחות',overdue:false,dueDate:'2026-12-03'},
+      {...base,title:'עדכון טבלת נוכחות',status:'pending_review',overdue:false,awaitingApprovalIds:['a'],outstandingAssigneeIds:[]});
+    expect(data.rows.filter(r=>r.action==='late').map(r=>[r.title,r.due,r.lateDays])).toEqual([
+      ['חתימה על חרמוניות כלל החיילים','2026-11-28',5],['השלמת טבלת חופשות','2026-12-02',1]]);
+    expect(data.excluded).toBe(1);
+    expect(data.totals).toEqual({late:3,open:1,approval:1});
+    expect(JSON.stringify(data)).not.toContain('פרטים נוספים');
+  });
+  it('renders a dedicated late slide with dates and day counts, and a truthful empty state',async()=>{
+    const slides:string[][]=[];let lines:string[]=[];
+    const context={fillRect:vi.fn(),fillText:vi.fn((s:string)=>lines.push(s))};
+    vi.stubGlobal('document',{createElement:()=>({getContext:()=>context,toBlob:(cb:(b:Blob)=>void)=>{
+      slides.push(lines);lines=[];cb(new Blob([new Uint8Array([255,216,255,217])]));
+    }})});
+    try {
+      await createMeetingPdf(report({...base,title:'עדכון טבלת חופשות',dueDate:'2026-11-25'},
+        {...base,title:'עדכון טבלת נוכחות',dueDate:'2026-12-02'}));
+      const late=slides.find(s=>s.includes('משימות באיחור'))!;
+      expect(late).toContain('ימי איחור');
+      expect(late).toContain('25.11.2026');
+      expect(late).toContain('8');
+      expect(late.indexOf('עדכון טבלת חופשות')).toBeLessThan(late.indexOf('עדכון טבלת נוכחות'));
+      slides.length=0;
+      await createMeetingPdf(report({...base,title:'unrecognized'}));
+      expect(slides.find(s=>s.includes('משימות באיחור'))).toContain('אין חריגות מנהלתיות מזוהות לפירוט בשקף זה');
+    } finally {vi.unstubAllGlobals();}
   });
   it('writes a correctly indexed two-page PDF',async()=>{
     const file=jpegSlidesPdf([new Uint8Array([0xff,0xd8,0xff,0xd9]),new Uint8Array([65,66,67])]);

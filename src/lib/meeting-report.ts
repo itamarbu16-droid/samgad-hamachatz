@@ -18,7 +18,10 @@ const routineTitles = new Set([
   'הכנסת גנרטור רזרבי', 'משיכת מטף 150', 'הגשת תחקיר רנגלר',
   'עדכון טבלת נוכחות', 'סיכום ישיבת סגנים', 'הכנת מצגת לישיבת סגנים',
   'עדכון רשימת קשר', 'תיאום ישיבת סגנים', 'השלמת טופס נוכחות',
+  'חתימה על חרמוניות כלל החיילים', 'חלוקת חרמוניות', 'השלמת חתימות על חרמוניות',
 ]);
+// Only closed administrative phrases; no arbitrary suffixes or descriptions.
+const administrativeTitle = /^(?:עדכון|מילוי|השלמת|הגשת|הכנת) (?:טבלת נוכחות|טופס נוכחות|דוח נוכחות|דו[״"]ח נוכחות|טבלת חופשות|טופס חופשה|טבלת ימי חופש|טבלת מידות ביגוד|רשימת מידות ביגוד|טבלת חלוקת ביגוד|טופסי החזרי נסיעות|טופס החזר נסיעות|סיכום ישיבת סגנים|פרוטוקול ישיבה)$/u;
 const routineWeek = /^(?:(?:(?:מילוי )?מעקב(?:י)? בטיחות|(?:העברת )?שעת בטיחות) (?:שבוע )?)(?:[1-9]|[1-4][0-9]|5[0-3])$/u;
 const roleLabel = /^(?:סמ[״"]פ (?:[א-ה][׳']?|צמ[״"]ה|הוריקן)|סמפ[״"]מ|ממח[״"]גית|סקשר[״"]גית|חוג[״"]ד|קל[״"]ג|רל[״"]שית|מני[״"]ג|מטה 2)$/u;
 function validDue(value: string | null) {
@@ -60,7 +63,7 @@ export function buildMeetingReport(source: ReviewSource) {
     const approvalRoles = roles(r.awaitingApprovalIds.length ? r.awaitingApprovalIds : r.assigneeIds);
     if (!pending || outstanding.length) countRole(openRoles, openAction);
     if (pending) countRole(approvalRoles, 'approval');
-    if (!routineTitles.has(title) && !routineWeek.test(title)) { excluded++; continue; }
+    if (!routineTitles.has(title) && !routineWeek.test(title) && !administrativeTitle.test(title)) { excluded++; continue; }
     if (!pending || outstanding.length) rows.push({
       title, roles:openRoles, due, ageDays, blocked:r.blocked,
       lateDays:r.overdue && due ? Math.max(0, (Date.parse(source.today)-Date.parse(due))/86400000) : 0, action:openAction,
