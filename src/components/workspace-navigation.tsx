@@ -35,11 +35,11 @@ export function WorkspaceHomeHeader({ owner, today, userName, canCapture, hasUpd
   </header>;
 }
 
-export function WorkspaceMobileNav({ view, moreOpen, onGo, onMore }: {
-  view: string; moreOpen: boolean; onGo:(view:string)=>void; onMore:()=>void;
+export function WorkspaceMobileNav({ view, moreOpen, onGo, onMore, subordinateTasks=false }: {
+  view: string; moreOpen: boolean; onGo:(view:string)=>void; onMore:()=>void; subordinateTasks?:boolean;
 }) {
   return <nav className="mobile-nav" aria-label="ניווט ראשי">
-    {primaryItems.map(([id,label,Icon]) => <button type="button" key={id} className={view === id ? "active" : ""} aria-current={view === id ? "page" : undefined} onClick={() => onGo(id)}><Icon aria-hidden="true" size={22}/><span>{label}</span></button>)}
+    {primaryItems.map(([id,label,Icon]) => <button type="button" key={id} className={view === id ? "active" : ""} aria-current={view === id ? "page" : undefined} onClick={() => onGo(id)}><Icon aria-hidden="true" size={22}/><span>{id==="tasks"&&subordinateTasks?"משימות כפופים":label}</span></button>)}
     <button type="button" className={!primaryViews.has(view) ? "active" : ""} aria-haspopup="dialog" aria-expanded={moreOpen} onClick={onMore}><Menu aria-hidden="true" size={22}/><span>עוד</span></button>
   </nav>;
 }

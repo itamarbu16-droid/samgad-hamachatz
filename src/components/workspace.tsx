@@ -347,8 +347,9 @@ function WorkspaceContent() {
   const manualReminderActorId=!guest&&(data.user.permissions?.editAll||data.user.role==="deputy")?data.user.id:undefined;
   const dueReminderAccount=JSON.stringify([data.user.organizationId??null,data.user.id]);
   const canOpenPersonal=!guest&&ownerInterface;
+  const ownerPersonalHome=!guest&&Boolean(data.user.permissions?.manageAccess);
   const delegatedPersonal=view==="personal"&&canOpenPersonal&&!data.user.permissions?.manageAccess;
-  const availableNav=nav.filter(([id])=>id!=="personal" || canOpenPersonal);
+  const availableNav=nav.filter(([id])=>id!=="personal" || canOpenPersonal).map(([id,label,Icon])=>[id,id==="tasks"&&ownerPersonalHome?"משימות כפופים":label,Icon] as const);
   const task = data.tasks.find((t) => t.id === selected);
   const scopedTasks=data.tasks.filter(t=>view==="personal"?isPersonalTask(t,data.user.workspaceOwnerId || data.user.id):!ownerInterface||!isPersonalTask(t,data.user.workspaceOwnerId || data.user.id));
   const late = scopedTasks.filter(overdue);
@@ -411,7 +412,7 @@ function WorkspaceContent() {
     )
       setModal("");
   }
-  const title = view==="access"?"ניהול גישה":nav.find((n) => n[0] === view)?.[1] || "ראשי";
+  const title = view==="access"?"ניהול גישה":availableNav.find((n) => n[0] === view)?.[1] || "ראשי";
   const localCreate = view === "decisions" ? canWrite : manager && !["dashboard","personal","tasks","library","records"].includes(view);
   const openSearch = () => window.dispatchEvent(new Event("samgad:search"));
   const openCapture = () => window.dispatchEvent(new Event("samgad:capture"));
@@ -602,6 +603,8 @@ function WorkspaceContent() {
               role={data.user.role}
               manualReminderActorId={manualReminderActorId}
               scope="assigned"
+              sharedOverview={ownerPersonalHome}
+              legacyTasks={ownerPersonalHome?data.tasks.filter(t=>!isPersonalTask(t,data.user.workspaceOwnerId || data.user.id)):[]}
               manageRhythm={ownerInterface}
               canMoveToPersonal={ownerInterface}
             />
@@ -786,7 +789,7 @@ function WorkspaceContent() {
           </footer>
         </main>
       </div>
-      <WorkspaceMobileNav view={view} moreOpen={modal==="navigation"} onGo={navigatePrimary} onMore={()=>setModal("navigation")}/>
+      <WorkspaceMobileNav subordinateTasks={ownerPersonalHome} view={view} moreOpen={modal==="navigation"} onGo={navigatePrimary} onMore={()=>setModal("navigation")}/>
       {modal === "navigation" && <WorkspaceMore items={availableNav} view={view} manualDeviceAccount={manualDeviceAccount} canManageAccess={Boolean(data.user.permissions?.manageAccess)}
         onGo={navigatePrimary} onClose={()=>setModal("")}
         onSearch={()=>{setModal("");openSearch();}}

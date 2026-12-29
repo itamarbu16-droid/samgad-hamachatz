@@ -60,7 +60,7 @@ it("never leaves a report button in Library after repeated mobile navigation",as
   const reportButtons=()=>buttons("הפק דו״ח לישיבת סגנים").length;
   expect(reportButtons()).toBe(0);
   for(let i=0;i<3;i++){
-    await click(buttons("משימות",host.querySelector(".mobile-nav")!)[0]);
+    await click(buttons("משימות כפופים",host.querySelector(".mobile-nav")!)[0]);
     expect(reportButtons()).toBe(1);
     await click(buttons("ספרייה",host.querySelector(".mobile-nav")!)[0]);
     expect(reportButtons()).toBe(0);
@@ -125,7 +125,7 @@ it("keeps exactly one manual reminder prompt through repeated Home, Tasks and Li
  const count=()=>host.querySelectorAll('[aria-label="תזכורות ידניות במכשיר"]').length;
  expect(count()).toBe(1);
  for(let i=0;i<4;i++){
-   for(const label of ["משימות","ספרייה","ראשי"]){
+   for(const label of ["משימות כפופים","ספרייה","ראשי"]){
      await click(buttons(label,host.querySelector(".mobile-nav")!)[0]);expect(count()).toBe(1);
    }
  }

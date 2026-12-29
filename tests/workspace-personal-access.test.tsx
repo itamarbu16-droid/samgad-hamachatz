@@ -67,6 +67,7 @@ it.each(["owner","editor","ordinary","guest"] as const)("keeps personal task acc
   }
 
   expect(Boolean(textButton(desktop,"אישי"))).toBe(user.permissions.editAll);
+  expect(Boolean(textButton(desktop,"משימות כפופים"))).toBe(role==="owner");
   expect(Boolean(textButton(desktop,"ניהול גישה"))).toBe(role==="owner");
   if(role==="editor"){
    await click(textButton(host,"עוד")!);
@@ -102,7 +103,12 @@ it.each(["owner","editor","ordinary","guest"] as const)("keeps personal task acc
    expect(location.search).not.toContain("view=access");
   }
   await go("tasks");
-  if(role==="owner")expect(host.textContent).toContain("בקשת הארכה לדוגמה");
+  if(role==="owner"){
+   expect(host.textContent).toContain("בקשת הארכה לדוגמה");
+   expect(host.querySelector("h1")?.textContent).toBe("משימות כפופים");
+   expect(host.querySelector(".command-snapshot h2")?.textContent).toBe("תמונת מצב גדודית");
+   expect(host.querySelector(".command-stats .total strong")?.textContent).toBe("2");
+  }
   expect(host.textContent).toContain("משימה ותיקה משותפת");
   expect(host.textContent).toContain("משימה חד פעמית משותפת");
   for(const privateLabel of [personal,oneOff,point])expect(host.textContent).not.toContain(privateLabel);

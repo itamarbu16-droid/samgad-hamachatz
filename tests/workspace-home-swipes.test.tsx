@@ -95,7 +95,7 @@ it.each([true,false])('advances just one open item, never writes, and restarts a
  await settle();
  expect(preview().textContent).toContain('שלוש');
  expect(document.activeElement?.getAttribute('aria-label')).toBe('דילוג בתצוגה: שלוש');
- await viaMobile('משימות');
+ await viaMobile(manager?'משימות כפופים':'משימות');
  await viaMobile('ראשי');
  expect(preview().textContent).toContain('אחת');
  assertReadOnly(fetch);
@@ -137,7 +137,7 @@ it('hides attention for this launch only, across menu/tab switches, and leaves r
  expect(location.search).toBe('');
  await click(preview());
  expect(new URLSearchParams(location.search).get('task')).toBe('1');
- await viaMobile('משימות');
+ await viaMobile('משימות כפופים');
  await viaMobile('ראשי');
  expect(attention()).toBeNull();
  await act(async()=>{history.pushState({},'','/?view=domains');window.dispatchEvent(new PopStateEvent('popstate'));});
@@ -155,7 +155,7 @@ it('hides attention for this launch only, across menu/tab switches, and leaves r
  await act(async()=>root.render(<Workspace/>));
  expect(attention()).toBeTruthy();
  await click(byLabel('סגירת תזכורת משימות'));
- await viaMobile('משימות'); // Navigate before the 300 ms visual exit completes.
+ await viaMobile('משימות כפופים'); // Navigate before the 300 ms visual exit completes.
  await viaMobile('ראשי');
  expect(attention()).toBeNull();
  assertReadOnly(fetch);

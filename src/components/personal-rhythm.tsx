@@ -25,7 +25,8 @@ export default function PersonalRhythm({
   canMoveToPersonal = false,
   manualReminderActorId,
   manageRhythm = scope === "personal",
-  delegatedTasksOnly = false
+  delegatedTasksOnly = false,
+  sharedOverview = false
 }: {
   userId: string;
   role: string;
@@ -33,6 +34,7 @@ export default function PersonalRhythm({
   scope?: "personal" | "assigned";
   manageRhythm?: boolean;
   delegatedTasksOnly?: boolean;
+  sharedOverview?: boolean;
   canMoveToPersonal?: boolean;
   manualReminderActorId?: string;
 }) {
@@ -182,6 +184,10 @@ export default function PersonalRhythm({
   }) => item.creatorId === userId && Object.keys(occurrence.reports).some(id => !occurrence.completions[id])).length;
   return <div className="rhythm-workspace">
     {scope==="personal" && <TaskSnapshot today={data.today} tasks={personalSnapshotTasks(records,legacyTasks)} onFilter={filter=>updateView({tab:"tasks",filter})}/>}
+    {scope==="assigned" && sharedOverview && <TaskSnapshot title="תמונת מצב גדודית" note="משימות כפופים + שעל״ח החודש" today={data.today}
+      tasks={[...records.filter(({item})=>!item.archived&&item.category!=="point").map(({item,occurrence})=>({done:occurrence.done,dueDate:item.hasDeadline?occurrence.dueDate:null})),...legacyTasks.filter(task=>task.status!=="cancelled").map(task=>({done:task.status==="completed",dueDate:task.dueDate}))]}
+      onFilter={filter=>updateView({tab:"all",filter})}/>}
+
     <div className="rhythm-tabs" role="group" aria-label="תצוגת המרחב האישי">
       {[["tasks", scope === "personal" ? "משימות" : "שיוכים וביצוע", CheckCheck], ...(manageRhythm ? [["all", "כל המשימות", CheckCheck], ["rhythm", "שעל״ח", CalendarDays]] : []), ...(showPoints ? [["points", "נקודות לעיסוק", NotebookPen]] : scope === "assigned" && manageRhythm && manager ? [["groups", "קבוצות", Users]] : [])].map(([id, label, Icon]) => {
         const I = Icon as typeof Plus;

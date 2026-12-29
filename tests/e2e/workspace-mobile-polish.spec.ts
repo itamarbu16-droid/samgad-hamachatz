@@ -165,7 +165,9 @@ test("owner at 320px sees only personal work and opens correct tabs",async({page
   await point.tap();
   await expect(page).toHaveURL(/view=personal&tab=points/);
   const mobile=page.getByRole("navigation",{name:"ניווט ראשי",exact:true});
-  await mobile.getByRole("button",{name:"משימות",exact:true}).tap();
+  await mobile.getByRole("button",{name:"משימות כפופים",exact:true}).tap();
+  await expect(page.getByRole("heading",{name:"משימות כפופים",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"תמונת מצב גדודית",exact:true})).toBeVisible();
   await expect(page.getByText("ריכוז הערות לקראת פגישה",{exact:true})).toBeVisible();
   await expect(page.getByText("נקודה אישית לדוגמה",{exact:true})).toHaveCount(0);
   await mobile.getByRole("button",{name:"ראשי",exact:true}).tap();
