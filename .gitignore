@@ -9,3 +9,5 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 next-env.d.ts
+
+/public/pdfjs-5.7.284/
