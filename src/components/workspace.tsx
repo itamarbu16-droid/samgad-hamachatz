@@ -548,7 +548,7 @@ function WorkspaceContent() {
           {!guest&&!["viewer","admin"].includes(data.user.role)&&<ManualReminderNotice key={`${data.user.organizationId||""}:${data.user.id}`}/>}
           {manualDeviceAccount&&<ManualDevicePrompt key={"manual-device:"+manualDeviceAccount} account={manualDeviceAccount}/>}
           <DocumentUploadStatus/>
-          <DeadlineRequests manager={ownerInterface}/>
+          {!(view==="dashboard"&&data.user.permissions?.manageAccess)&&<DeadlineRequests manager={ownerInterface}/>}
           <TaskTools key={data.user.id} userId={data.user.workspaceOwnerId || data.user.id} role={data.user.role} personalAllowed={Boolean(data.user.permissions?.manageAccess)} tasks={data.tasks} dashboard={false} showCapture={false} onSaved={load} />
           {view !== "dashboard" && <div className="page-heading workspace-page-heading">
             <h1>{title}</h1>

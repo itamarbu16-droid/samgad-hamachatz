@@ -30,9 +30,9 @@ it.each(["owner","editor","ordinary","guest"] as const)("keeps personal task acc
    if(role!=="editor"||init.method!=="PATCH"||!["/api/rhythm/items/personal-once","/api/tasks/personal"].includes(path))throw Error("Unexpected fixture write");
    const body=JSON.parse(String(init.body));writes.push({path,body});return Response.json({ok:true});
   }
-  if(path==="/api/workspace")return Response.json({user,tasks,users:people,domains:[],companies:[],activity:[],decisions:[],today,demo:false,pinnedTaskKeys:[],rhythmDueReminder:[]});
+  if(path==="/api/workspace")return Response.json({user,tasks,users:people,domains:[],companies:[],activity:role==="owner"?[{id:"activity-test",summary:"עדכון משימה משותפת לדוגמה",createdAt:today}]:[],decisions:[],today,demo:false,pinnedTaskKeys:[],rhythmDueReminder:[]});
   if(path==="/api/rhythm")return Response.json({items,occurrences:items.map(occ),groups:[],people,today,month:today.slice(0,7)});
-  if(path==="/api/deadline-requests")return Response.json([]);
+  if(path==="/api/deadline-requests")return Response.json(role==="owner"?[{id:"req",title:"בקשת הארכה לדוגמה",requesterName:"משתמש לדוגמה",originalDate:today,requestedDate:"2026-11-29",reason:"דוגמה",status:"pending"}]:[]);
   return Response.json({}, {status:404});
  }));
  const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
@@ -42,6 +42,30 @@ it.each(["owner","editor","ordinary","guest"] as const)("keeps personal task acc
   const desktop=host.querySelector('nav[aria-label="ניווט ראשי במחשב"]')!;
   const snapshot=host.querySelector(".command-stats .total strong");
   if(user.permissions.editAll)expect(snapshot?.textContent).toBe("2");
+  if(role==="owner"){
+   const dashboard=host.querySelector(".command-dashboard")!;
+   for(const title of [personal,oneOff,point])expect(dashboard.textContent).toContain(title);
+   for(const title of ["משימה ותיקה משותפת","משימה חד פעמית משותפת",archivedPoint,recurring])expect(dashboard.textContent).not.toContain(title);
+   expect(dashboard.textContent).toContain("תמונת מצב אישית");
+   expect(host.textContent).not.toContain("בקשת הארכה לדוגמה");
+   expect(host.textContent).not.toContain("עדכון משימה משותפת לדוגמה");
+   expect(dashboard.querySelector('a[href*="task=personal"]')?.getAttribute('href')).toContain("view=personal");
+   expect(dashboard.querySelector('a[href*="occurrence=point-occ"]')?.getAttribute('href')).toContain("view=personal&tab=points");
+   await click(dashboard.querySelector('a[href*="occurrence=point-occ"]') as HTMLElement);
+   expect(new URLSearchParams(location.search).get("tab")).toBe("points");
+   expect(host.textContent).toContain(point);
+   await go("dashboard");
+   await click(textButton(host,"כל המשימות האישיות")!);
+   expect(new URLSearchParams(location.search).get("view")).toBe("personal");
+   expect(new URLSearchParams(location.search).get("tab")).toBe("tasks");
+   await go("dashboard");
+  }else if(role==="editor"){
+   expect(host.querySelector(".command-dashboard")?.textContent).toContain("תמונת מצב גדודית");
+   expect(host.querySelector(".command-dashboard")?.textContent).not.toContain(point);
+   expect(host.querySelector(".command-dashboard")?.textContent).toContain("משימה ותיקה משותפת");
+   expect(host.querySelector(".command-dashboard")?.textContent).not.toContain(oneOff);
+  }
+
   expect(Boolean(textButton(desktop,"אישי"))).toBe(user.permissions.editAll);
   expect(Boolean(textButton(desktop,"ניהול גישה"))).toBe(role==="owner");
   if(role==="editor"){
@@ -78,6 +102,7 @@ it.each(["owner","editor","ordinary","guest"] as const)("keeps personal task acc
    expect(location.search).not.toContain("view=access");
   }
   await go("tasks");
+  if(role==="owner")expect(host.textContent).toContain("בקשת הארכה לדוגמה");
   expect(host.textContent).toContain("משימה ותיקה משותפת");
   expect(host.textContent).toContain("משימה חד פעמית משותפת");
   for(const privateLabel of [personal,oneOff,point])expect(host.textContent).not.toContain(privateLabel);

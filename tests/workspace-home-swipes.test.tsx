@@ -38,7 +38,7 @@ async function swipe(target:Element,dx:number,dy=2,cancel=false){
 async function setup(manager:boolean){
  const user={id:'fixture',name:'Synthetic',role:'deputy',organizationId:'fixture-space',permissions:{editAll:manager,manageAccess:manager,guest:false}};
  const today='2026-11-24';
- const tasks=['אחת','שתיים','שלוש','ארבע','חמש','שש'].map((title,i)=>({id:String(i+1),title,status:'open',comments:[],ownerId:user.id,creatorId:'someone-else',dueDate:`2026-11-${23+i}`}));
+ const tasks=['אחת','שתיים','שלוש','ארבע','חמש','שש'].map((title,i)=>({id:String(i+1),title,status:'open',comments:[],ownerId:user.id,creatorId:manager?user.id:'someone-else',dueDate:`2026-11-${23+i}`}));
  const reads:Record<string,unknown>={
   '/api/workspace':{user,tasks,decisions:[],domains:[],users:[user],companies:[],activity:[],demo:true,today},
   '/api/rhythm':{today,month:today.slice(0,7),items:[],occurrences:[],groups:[],people:[]},

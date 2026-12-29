@@ -17,8 +17,8 @@ function openTask(event:MouseEvent<HTMLDivElement>){
  window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
-function PreviewRow({title,children,onSkip,entering}:{
- title:string;children:ReactNode;onSkip:(button:HTMLButtonElement|null)=>void;entering:boolean;
+function PreviewRow({title,children,onSkip,entering,nextTitle}:{
+ title:string;nextTitle:string;children:ReactNode;onSkip:(button:HTMLButtonElement|null)=>void;entering:boolean;
 }){
  const button=useRef<HTMLButtonElement>(null);
  const swipe=useSwipeCard<HTMLDivElement>(()=>onSkip(button.current),{allowLink:true});
@@ -30,13 +30,13 @@ function PreviewRow({title,children,onSkip,entering}:{
     style={{'--swipe-motion-x':swipe.offset+'px'} as CSSProperties}>
     {children}
     <button ref={button} type="button" className="icon-button home-preview-next" aria-label={`דילוג בתצוגה: ${title}`}
-     title="הצגת המשימה הבאה" onClick={swipe.commit}><ChevronRight size={17} aria-hidden="true"/></button>
+     title={nextTitle} onClick={swipe.commit}><ChevronRight size={17} aria-hidden="true"/></button>
    </div>
   </div>
  </div>;
 }
 
-export default function HomeTaskPreview<T extends {href:string;title:string}>({tasks,limit,renderTask}:{tasks:T[];limit:number;renderTask:(task:T)=>ReactNode}){
+export default function HomeTaskPreview<T extends {href:string;title:string}>({tasks,limit,renderTask,label="משימות קרובות",emptyText="אין עוד משימות בתצוגה המקדימה",nextTitle="הצגת המשימה הבאה"}:{tasks:T[];limit:number;renderTask:(task:T)=>ReactNode;label?:string;emptyText?:string;nextTitle?:string}){
  const [{skipped,beforeSkip},setQueue]=useState(()=>({skipped:new Set<string>(),beforeSkip:new Set<string>()}));
  const focusHeading=useRef<HTMLDivElement>(null);
  const visible=tasks.filter(task=>!skipped.has(task.href)).slice(0,limit);
@@ -48,9 +48,9 @@ export default function HomeTaskPreview<T extends {href:string;title:string}>({t
   }
   setQueue(previous=>({beforeSkip:new Set(visible.map(item=>item.href)),skipped:new Set([...previous.skipped,task.href])}));
  }
- return <div className="home-preview-list" ref={focusHeading} tabIndex={-1} aria-label="משימות קרובות">
-  {visible.map((task,index)=><PreviewRow key={task.href} title={task.title} entering={skipped.size>0&&!beforeSkip.has(task.href)}
+ return <div className="home-preview-list" ref={focusHeading} tabIndex={-1} aria-label={label}>
+  {visible.map((task,index)=><PreviewRow key={task.href} title={task.title} nextTitle={nextTitle} entering={skipped.size>0&&!beforeSkip.has(task.href)}
    onSkip={button=>skip(task,index,button)}>{renderTask(task)}</PreviewRow>)}
-  {!visible.length&&<p className="empty" role="status">אין עוד משימות בתצוגה המקדימה</p>}
+  {!visible.length&&<p className="empty" role="status">{emptyText}</p>}
  </div>;
 }
